@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { songAudioIssue } from '../src/utils/deliveryReadiness.mjs';
+import { useSongAudioMetadata } from '../src/utils/useSongAudioMetadata.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
@@ -70,7 +72,7 @@ test('mixer renders playable historical masters, honest add-track controls and r
   const source = readFileSync(new URL('../src/components/studio/ProducerCanvas.jsx', import.meta.url), 'utf8');
   const body = source.replace(/^import[\s\S]*?;\s*/gm, '').replace('export default function', 'function');
   const { outputText } = ts.transpileModule(body, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 }, fileName: 'ProducerCanvas.jsx' });
-  const Canvas = runInNewContext(`${outputText}\nProducerCanvas`, { React, ...React, ...icons, ...producer, ProducerControl: () => null });
+  const Canvas = runInNewContext(`${outputText}\nProducerCanvas`, { React, ...React, ...icons, ...producer, songAudioIssue, useSongAudioMetadata, ProducerControl: () => null });
   const project = { id: 'p', assets: [{ type: 'master', title: 'Original song master', audioUrl: 'https://example.test/master.mp3' }], outputs: { lyrics: 'My recovered verse' } };
   const session = producer.initialProducerSession(project);
   assert.equal(session.lyricsDraft, 'My recovered verse');

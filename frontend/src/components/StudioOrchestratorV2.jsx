@@ -35,7 +35,8 @@ import { BEAT_GENERATION_ENDPOINT, beatGenerationRequest } from '../utils/beatGe
 import { fetchBackendFeatures } from '../utils/backendFeatures.mjs';
 import { personalVoiceReadiness, singingVoiceReadiness, personalVoiceCloneLabel, resolvePersonalVoiceSelection } from '../utils/personalVoiceReadiness.mjs';
 import SongReferencesPanel from './SongReferencesPanel';
-import { deliveryReadiness } from '../utils/deliveryReadiness.mjs';
+import { deliveryReadiness, songAudioIssue } from '../utils/deliveryReadiness.mjs';
+import { useSongAudioMetadata } from '../utils/useSongAudioMetadata';
 import { restoreProjectOutputs } from '../utils/projectRestore.mjs';
 
 // Dev-only logging — tree-shaken in production
@@ -1347,6 +1348,7 @@ function ProductionControlHub({
   selectedAgents = {},
   includeVocals = false,
   renderedMixSignature = '',
+  audioReview,
   songIdea,
   finalMixPreview,
   creatingFinalMix,
@@ -1383,7 +1385,7 @@ function ProductionControlHub({
 }) {
   // Count only requested deliverables. A description is not an audio/image/video
   // file, and restored extras such as `mix` must not inflate selected progress.
-  const { selected: selectedOutputKeys, ready: readyOutputs } = deliveryReadiness(outputs, mediaUrls, selectedAgents, includeVocals);
+  const { selected: selectedOutputKeys, ready: readyOutputs } = deliveryReadiness(outputs, mediaUrls, selectedAgents, includeVocals, audioReview);
   const outputLabels = {
     lyrics: creatorMode === 'creator' ? 'Script' : 'Lyrics',
     audio: creatorMode === 'creator' ? 'Audio' : 'Beat',
@@ -1799,6 +1801,7 @@ function ProductionControlHub({
                 : renderedMixSignature && renderedMixSignature !== mixStateSignature(mediaUrls, { mixPreset, mixVocalVolume, mixBeatVolume }) ? ' Settings changed: render a new mix to hear those changes.' : ' Review balance, timing and artifacts before release.'}</p>
             <audio key={authoritativeMaster(mediaUrls, finalMixPreview)} controls preload="metadata" src={authoritativeMaster(mediaUrls, finalMixPreview)} style={{ width: '100%' }}
               onError={() => toast.error('The saved master could not be played. Retry its download or render; no speech substitute will play.')} />
+            {audioReview?.masterIssue && <p role="status">{audioReview.masterIssue}</p>}
           </section>}
           <details><summary style={{ cursor: 'pointer', padding: '12px 0' }}>Audition individual stems (optional)</summary>
           <p style={{ fontSize: '.8rem', lineHeight: 1.5 }}>This browser blend is approximate. Solo and mute only affect this audition; they are not exported. Use the Producer Canvas for saved lane-level control. Render a mix above to hear final processing.</p>
@@ -6615,7 +6618,25 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
   // Keep ref in sync so saveAndGenerate always calls latest version
   handleCreateProjectRef.current = handleCreateProject;
 
-  const currentDelivery = deliveryReadiness(outputs, mediaUrls, selectedAgents, !quickMode || quickOutcome !== 'song-draft');
+  const songVocalUrl = mediaUrls.vocals || mediaUrls.lyricsVocal;
+  const vocalMetadata = useSongAudioMetadata(isOpen ? songVocalUrl : null);
+  const masterMetadata = useSongAudioMetadata(isOpen ? mediaUrls.mixedAudio : null);
+  const audioReview = {
+    vocalIssue: songVocalUrl ? songAudioIssue(vocalMetadata, { minDuration: outputFormat === 'music' ? 3 : 0 }) : '',
+    masterIssue: mediaUrls.mixedAudio ? songAudioIssue(masterMetadata) : '',
+  };
+  if (!audioReview.masterIssue && mediaUrls.mixedAudio && renderedMixSignature &&
+      renderedMixSignature !== 'provider-original' &&
+      renderedMixSignature !== mixStateSignature(mediaUrls, { mixPreset, mixVocalVolume, mixBeatVolume })) {
+    audioReview.masterIssue = 'This saved mix uses earlier settings.';
+  }
+  if (!audioReview.masterIssue && mediaUrls.mixedAudio && renderedMixSignature === 'provider-original' && activePerformance &&
+      (activePerformance.masterUrl !== mediaUrls.mixedAudio ||
+       activePerformance.vocalUrl !== songVocalUrl ||
+       activePerformance.instrumentalUrl !== mediaUrls.audio)) {
+    audioReview.masterIssue = 'This master does not match the current vocal and accompaniment.';
+  }
+  const currentDelivery = deliveryReadiness(outputs, mediaUrls, selectedAgents, !quickMode || quickOutcome !== 'song-draft', audioReview);
   const stageLabels = { lyrics: 'Lyrics', audio: 'Beat', vocals: 'Vocals', master: 'Mix', visual: 'Artwork', video: 'Video' };
   const stageIcons = { lyrics: '📝', audio: '🎵', vocals: '🎤', master: '🎛️', visual: '🎨', video: '🎬' };
   const orderedStages = ['lyrics', 'audio', 'vocals', 'master', 'visual', 'video'].filter(key => currentDelivery.selected.includes(key));
@@ -6623,7 +6644,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     { id: 'brief', label: 'Brief', complete: Boolean(songIdea) },
     ...orderedStages.map(key => ({ id: key, label: stageLabels[key], complete: currentDelivery.ready[key] }))
   ];
-  const quickJourney = quickSongJourney({ outcome: quickOutcome, idea: songIdea, lyrics: outputs.lyrics, media: mediaUrls });
+  const quickJourney = quickSongJourney({ outcome: quickOutcome, idea: songIdea, lyrics: outputs.lyrics, media: mediaUrls, audioReview });
   const quickBriefSettings = quickBriefPreferences(songIdea, ALL_LANGUAGES);
   const journeyStages = quickMode ? quickJourney.stages : advancedJourneyStages;
   const nextJourneyStage = quickMode ? quickJourney.next : journeyStages.find((stage) => !stage.complete)?.id || 'finish';
@@ -7801,7 +7822,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span style={{ fontSize: '0.88rem', fontWeight: '700', color: expandedSections.vocalEngine ? "var(--studio-accent, #a34229)" : "var(--studio-muted, #646c64)" }}>Vocal Performance Engine</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '0.58rem', fontWeight: '700', color: "var(--studio-warning, #806023)", background: "var(--studio-accent-soft, #f0ded2)", padding: '2px 7px', borderRadius: '20px', border: "1px solid var(--studio-border, #d8d5c9)" }}><Zap size={8} />Premium</span>
-                  {mediaUrls.lyricsVocal && <span style={{ fontSize: '0.58rem', fontWeight: '700', color: "var(--studio-sage, #566954)", background: "var(--studio-surface-alt, #e4e8dc)", padding: '2px 7px', borderRadius: '20px', border: "1px solid var(--studio-border, #d8d5c9)" }}>✓ Vocals Ready</span>}
+                  {currentDelivery.ready.vocals && <span style={{ fontSize: '0.58rem', fontWeight: '700', color: "var(--studio-sage, #566954)", background: "var(--studio-surface-alt, #e4e8dc)", padding: '2px 7px', borderRadius: '20px', border: "1px solid var(--studio-border, #d8d5c9)" }}>✓ Vocals Ready</span>}
                 </div>
                 <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: "var(--studio-muted, #646c64)" }}>
                   {outputFormat === 'music'
@@ -7943,17 +7964,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                       flexWrap: 'wrap'
                     }}>
                       <Zap size={12} color="var(--studio-warning, #806023)" fill="var(--studio-warning, #806023)" />
-                      <span style={{ fontSize: '0.7rem', color: "var(--studio-muted, #646c64)" }}>
-                        {voiceStyle === 'cloned' ? 'Cloned Voice' : voiceStyle.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
+                      <span role="status" style={{ fontSize: '0.7rem', color: "var(--studio-muted, #646c64)" }}>
+                        {audioReview.vocalIssue || 'Review this vocal take before release.'}
                       </span>
                       {outputFormat !== 'music' && elevenLabsVoiceId && (
                         <span style={{ fontSize: '0.6rem', padding: '2px 6px', borderRadius: '4px', background: "var(--studio-accent-soft, #f0ded2)", color: "var(--studio-warning, #806023)", fontWeight: '700' }}>ElevenLabs</span>
-                      )}
-                      {referenceSongUrl && (
-                        <span style={{ fontSize: '0.6rem', padding: '2px 6px', borderRadius: '4px', background: "var(--studio-surface-alt, #e4e8dc)", color: "var(--studio-sage, #566954)", fontWeight: '700' }}>Ref Match</span>
-                      )}
-                      {clonedVoiceId && (
-                        <span style={{ fontSize: '0.6rem', padding: '2px 6px', borderRadius: '4px', background: "var(--studio-accent-soft, #f0ded2)", color: "var(--studio-accent, #a34229)", fontWeight: '700' }}>DNA Clone</span>
                       )}
                     </div>
                   </div>
@@ -9317,6 +9332,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           </button>
           {expandedSections.productionHub && (
             <ProductionControlHub
+              audioReview={audioReview}
               includeVocals={!quickMode || quickOutcome !== 'song-draft'}
               renderedMixSignature={renderedMixSignature}
               outputs={outputs}
@@ -9555,6 +9571,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       {/* Footer Actions */}
       {Object.values(outputs).some(Boolean) && (
         <StudioOutputActions
+          audioReview={audioReview}
           includeVocals={!quickMode || quickOutcome !== 'song-draft'}
           outputs={outputs}
           mediaUrls={mediaUrls}

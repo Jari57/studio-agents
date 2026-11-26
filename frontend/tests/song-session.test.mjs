@@ -29,7 +29,20 @@ test('the actual save wrapper acknowledges its submitted master/settings snapsho
 });
 import { restoreProjectOutputs } from '../src/utils/projectRestore.mjs';
 import { initialProducerSession } from '../src/utils/producerSession.mjs';
-import { deliveryReadiness } from '../src/utils/deliveryReadiness.mjs';
+import { deliveryReadiness, songAudioIssue } from '../src/utils/deliveryReadiness.mjs';
+
+test('legacy two-second vocal and master remain accessible but do not count as ready', () => {
+  const media = { audio: 'beat', vocals: 'legacy-vocal', mixedAudio: 'legacy-master' };
+  const selected = { lyrics: 'ghost', audio: 'beat' };
+  const shortClip = songAudioIssue({ status: 'loaded', duration: 2 });
+  const review = { vocalIssue: shortClip, masterIssue: shortClip };
+  assert.equal(deliveryReadiness({ lyrics: 'Lyrics' }, media, selected, true, review).completed, 2);
+  assert.equal(media.mixedAudio, 'legacy-master');
+  assert.match(songAudioIssue(null), /Checking/);
+  assert.match(songAudioIssue({ status: 'unavailable' }), /could not be verified/);
+  assert.equal(songAudioIssue({ status: 'loaded', duration: 88 }), '');
+  assert.equal(songAudioIssue({ status: 'loaded', duration: 2 }, { minDuration: 0 }), '');
+});
 import { singingVoiceReadiness } from '../src/utils/personalVoiceReadiness.mjs';
 
 test('song session survives JSON save/reopen including reference choices, excerpt, structure and zero gains', () => {

@@ -8,6 +8,8 @@ import {
 import './ProducerCanvas.css';
 import ProducerControl from './ProducerControl';
 import { producerRenderSignature, producerAudioLibrary, inferProducerRole, producerSessionIssues, producerSavedMixes, isMasterAsset } from '../../utils/producerSession.mjs';
+import { songAudioIssue } from '../../utils/deliveryReadiness.mjs';
+import { useSongAudioMetadata } from '../../utils/useSongAudioMetadata';
 
 const ROLE_META = {
   beat: { label: 'Beat', color: 'var(--studio-sage)', icon: Disc3 },
@@ -139,6 +141,8 @@ export default function ProducerCanvas({
   }, [audioAssets, tracks]);
   const savedMixes = useMemo(() => producerSavedMixes(project), [project]);
   const selectedMix = savedMixes.find(asset => asset.id === selectedMixId) || savedMixes[0];
+  const mixMetadata = useSongAudioMetadata(selectedMix?.audioUrl);
+  const mixIssue = selectedMix ? songAudioIssue(mixMetadata) : '';
   const signature = producerRenderSignature(session);
   const matchesCurrent = selectedMix?.metadata?.renderSignature === signature;
   const sessionIssues = producerSessionIssues(session);
@@ -206,7 +210,7 @@ export default function ProducerCanvas({
           </div>
 
           <section className="producer-review" aria-label="Mix review">
-            <div className="producer-review-heading"><strong>Listen to your saved mix</strong><span role="status">{matchesCurrent ? 'Current settings rendered' : selectedMix ? 'Settings changed or older mix — render to hear current settings' : 'Render your first mix to listen'}</span></div>
+            <div className="producer-review-heading"><strong>Listen to your saved mix</strong><span role="status">{mixIssue || (matchesCurrent ? 'Current settings rendered' : selectedMix ? 'Settings changed or older mix — render to hear current settings' : 'Render your first mix to listen')}</span></div>
             <p>Playback and download use the same rendered file, including pan, fades, vocal ducking and master processing. Render again after changing controls. BPM and key are session notes, not automatic time-stretch or pitch correction.</p>
             <p>New renders use 10 Studio credits; administrator exemptions apply. Replaying or downloading an existing mix uses no generation credits.</p>
             {selectedMix && <>

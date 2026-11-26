@@ -1,8 +1,8 @@
 import { Download, FolderPlus } from 'lucide-react';
 import { deliveryReadiness } from '../utils/deliveryReadiness.mjs';
 
-export default function StudioOutputActions({ outputs = {}, mediaUrls = {}, selectedAgents = {}, includeVocals = false, isMobile, onExport, onStems, onSave }) {
-  const { selected, completed: ready } = deliveryReadiness(outputs, mediaUrls, selectedAgents, includeVocals);
+export default function StudioOutputActions({ outputs = {}, mediaUrls = {}, selectedAgents = {}, includeVocals = false, audioReview, isMobile, onExport, onStems, onSave }) {
+  const { selected, completed: ready } = deliveryReadiness(outputs, mediaUrls, selectedAgents, includeVocals, audioReview);
   const hasContent = Object.values(outputs).some(Boolean) || Object.values(mediaUrls).some(Boolean);
   const hasAudio = Boolean(mediaUrls.audio || mediaUrls.vocals || mediaUrls.lyricsVocal || mediaUrls.mixedAudio);
   const buttonStyle = {

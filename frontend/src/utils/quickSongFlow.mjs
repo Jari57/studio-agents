@@ -62,13 +62,13 @@ export function recoveryOfferVisible(job, projectId, brief, hasStartedRun) {
   return Boolean(projectId) || !String(brief || '').trim() || String(brief).trim() === String(job.prompt || '').trim();
 }
 
-export function quickSongJourney({ outcome, idea, lyrics, media = {} }) {
+export function quickSongJourney({ outcome, idea, lyrics, media = {}, audioReview = {} }) {
   const { includeVocals } = quickProductionPlan(outcome);
   const fullPackage = outcome === 'full-package';
   const vocal = Boolean(media.vocals || media.lyricsVocal);
   const stages = [
     { id: 'brief', label: 'Describe', complete: Boolean(String(idea || '').trim()) },
-    { id: 'song', label: includeVocals ? 'Create song' : 'Create draft', complete: Boolean(lyrics && media.audio && (!includeVocals || (vocal && media.mixedAudio))) },
+    { id: 'song', label: includeVocals ? 'Create song' : 'Create draft', complete: Boolean(lyrics && media.audio && (!includeVocals || (vocal && media.mixedAudio && !audioReview.vocalIssue && !audioReview.masterIssue))) },
     ...(fullPackage ? [{ id: 'visuals', label: 'Art & video', complete: Boolean(media.image && media.video) }] : []),
   ];
   const ready = stages.every(stage => stage.complete);

@@ -27,6 +27,22 @@ test.describe('release smoke checks', () => {
     await expect(page.locator('#root')).not.toBeEmpty();
   });
 
+  test('producer canvas flags a two-second saved master and keeps its download available', async ({ page, browserName }) => {
+    await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
+    await page.addScriptTag({ type: 'module', url: '/tests/fixtures/legacy-producer-audio.js' });
+    const review = page.getByRole('region', { name: 'Mix review' });
+    const shortClip = 'This clip is too short to count as a song output.';
+    // Windows WebKit may lack a decoder for the fixture. It must still withhold readiness.
+    const status = browserName === 'webkit' && process.platform === 'win32'
+      ? /^(This clip is too short to count as a song output|Audio could not be verified)\.$/
+      : shortClip;
+    await expect(review.getByRole('status')).toHaveText(status, { timeout: 16000 });
+    await expect(review.getByRole('link', { name: 'Download this mix' })).toBeVisible();
+    if (await review.getByRole('status').textContent() === shortClip) {
+      await expect.poll(() => review.locator('audio').evaluate(audio => audio.duration)).toBe(2);
+    }
+  });
+
   test('the backend exposes a healthy public status', async ({ request }) => {
     const response = await request.get(`${BACKEND_URL}/health`);
     expect(response.status()).toBe(200);
