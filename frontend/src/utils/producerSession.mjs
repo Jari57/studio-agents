@@ -21,6 +21,13 @@ export function producerRenderSignature(session = {}) {
   });
 }
 
+export function defaultProducerMix(mixes, project, renderSignature) {
+  const { media } = restoreProjectOutputs(project);
+  return mixes.find(mix => mix.metadata?.renderSignature === renderSignature)
+    || (media.mixedAudio && mixes.find(mix => mix.audioUrl === media.mixedAudio))
+    || mixes[0];
+}
+
 export function producerAudioLibrary(project, projects = [], search = '') {
   const query = search.trim().toLowerCase();
   const seen = new Set();

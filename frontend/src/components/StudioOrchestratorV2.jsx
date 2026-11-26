@@ -1504,7 +1504,7 @@ function ProductionControlHub({
             }}
           >
             <FolderPlus size={18} />
-            {allComplete ? 'Publish to Hub' : 'Save Progress'}
+            Save to Project
           </button>
         )}
       </div>
@@ -1635,7 +1635,7 @@ function ProductionControlHub({
               {!totalSlots ? (
                 <>Choose the generators you want above. Existing outputs stay available to save and review.</>
               ) : allComplete ? (
-                <>Review your selected outputs, then save them with <strong>Publish to Hub</strong>. Mixing, video sync, and distribution are optional tools, not requirements for this selection.</>
+                <>Listen to your selected outputs before saving them to your project.</>
               ) : !songIdea?.trim() ? (
                 <>Review your brief above before creating <strong>{remainingLabels.join(', ')}</strong>. Only your selected outputs count toward this progress.</>
               ) : (
@@ -2395,6 +2395,7 @@ export default function StudioOrchestratorV2({
   const expandSection = useCallback((key) => setExpandedSections(prev => ({ ...prev, [key]: true })), []);
   const [pipelineSteps, setPipelineSteps] = useState([]); // Live progress feed
   const [retryingStep, setRetryingStep] = useState(null); // ID of pipeline step currently being retried
+  const retryStepLock = useRef(false);
   const [recoveredProductionJob, setRecoveredProductionJob] = useState(null);
   const productionRunStartedRef = useRef(false);
   const [isRecoveringProduction, setIsRecoveringProduction] = useState(false);
@@ -3471,7 +3472,7 @@ export default function StudioOrchestratorV2({
     resumeJob = null
   } = {}) => {
     // PREVENT DUPLICATE CALLS
-    if (!mountedRef.current || isGenerating || savingProjectRef.current) return;
+    if (!mountedRef.current || isGenerating || savingProjectRef.current || retryStepLock.current) return;
 
     // A fresh run clears previous media. Reject unmet prerequisites before
     // clearing that work or purchasing a description/another media output.
@@ -5918,6 +5919,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         mixedViaApi ? 'Master mix ready!' : 'The production package is ready.',
         { id: 'final-mix' }
       );
+      return true;
     } catch (err) {
       console.error('Final mix error:', err);
       setMixFailed(true);
@@ -6653,10 +6655,21 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
   const advancedJourneyMessage = selectedDeliverables.length
     ? `Selected: ${selectedDeliverables.join(', ')}. Review your brief, create these outputs, then save the takes you want to keep.`
     : 'Choose the generators you want to use below.';
+  const needsSongVoice = outputFormat === 'music' && voiceSource === 'personal' && !personalVoiceStatus.available;
+
+  const openSongVoiceSettings = () => {
+    const settings = document.getElementById('song-voice-settings');
+    if (settings) settings.open = true;
+    settings?.querySelector('summary')?.focus();
+  };
 
   const handleJourneyAction = () => {
     if (!songIdea) {
       document.getElementById('studio-song-brief')?.focus();
+      return;
+    }
+    if (needsSongVoice && quickOutcome !== 'song-draft') {
+      openSongVoiceSettings();
       return;
     }
     if (!outputs.lyrics && !mediaUrls.audio) {
@@ -6846,7 +6859,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 cursor: 'pointer', fontWeight: 700, fontSize: '0.78rem', minHeight: '40px', padding: '8px 12px', whiteSpace: 'nowrap'
               }}
             >
-              {!quickMode ? 'Review brief' : nextJourneyStage === 'brief' ? 'Write brief' : outputs.lyrics || mediaUrls.audio ? 'Review takes' : 'Create song'}
+              {!quickMode ? 'Review brief' : nextJourneyStage === 'brief' ? 'Write brief'
+                : needsSongVoice && quickOutcome !== 'song-draft' ? 'Review song voice'
+                : outputs.lyrics || mediaUrls.audio ? 'Review takes' : 'Create song'}
             </button>
           </div>
           <div style={{ display: 'flex', gap: '6px', marginTop: '12px', overflowX: 'auto', paddingBottom: '2px' }}>
@@ -6900,6 +6915,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             references={songReferences.length ? songReferences : referenceSongUrl ? [{ url: referenceSongUrl, name: 'Saved song reference' }] : []}
             onReferencesChange={items => { setSongReferences(items); setReferenceSongUrl(items[0]?.url || null); }}
             voiceSource={voiceSource} onVoiceSourceChange={source => { setVoiceSource(source); setVoiceStyle(source === 'personal' ? 'cloned' : 'singer'); }}
+            voiceStyle={voiceStyle} onVoiceStyleChange={setVoiceStyle}
             personalReferenceId={personalReferenceId} onPersonalReferenceChange={reference => { setPersonalReferenceId(reference?.id || null); setVoiceSampleUrl(reference?.url || null); }}
             onLibraryChange={setSingingLibrary} lyricsExcerpt={personalLyricsExcerpt} onLyricsExcerptChange={setPersonalLyricsExcerpt} />}
           {quickMode ? (
@@ -6910,12 +6926,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 aria-label="Describe your song"
                 value={songIdea}
                 onChange={(e) => setSongIdea(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    startQuickCreate();
-                  }
-                }}
                 placeholder="Describe your song in one line..."
                 style={{
                   flex: 1,
@@ -7021,7 +7031,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 </>}
                 {voiceSource === 'personal'
                   ? 'Personal voice selected. Your authorized sample stays private; review the supported audition length before creating.'
-                  : 'No sample needed: MiniMax creates an original performer with matching music. Use Voice & optional references above if you want to add your own.'}
+                  : 'The studio performer creates a vocal with matching music. Choose your performer in Song voice & references.'}
               </p>
             </div>
           ) : (
@@ -7038,12 +7048,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               id="studio-song-brief"
               value={songIdea}
               onChange={(e) => setSongIdea(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  handleGenerate();
-                }
-              }}
               placeholder={creatorMode === 'creator' ? "Describe your content idea, topic, or concept..." : "Describe your song idea, vibe, or concept..."}
               rows={isMobile ? 3 : 2}
               style={{
@@ -7382,16 +7386,17 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                     {((step.endTime - step.startTime) / 1000).toFixed(1)}s
                   </span>
                 )}
-                {step.status === 'error' && (
+                {step.status === 'error' && ['beat-audio', 'vocals', 'image', 'video', 'mux', 'final'].includes(step.id) && (
                   <button
-                    disabled={retryingStep === step.id}
+                    disabled={Boolean(retryingStep) || isGenerating}
                     onClick={async () => {
-                      if (retryingStep === step.id) return;
+                      if (retryStepLock.current || isGenerating) return;
+                      retryStepLock.current = true;
                       setRetryingStep(step.id);
                       updatePipelineStep(step.id, 'active');
                       try {
                         const headers = await getHeaders();
-                        let retrySucceeded = true;
+                        let retrySucceeded = false;
                         if (step.id === 'beat-audio') {
                           retrySucceeded = await handleGenerateAudio(outputs.audio);
                         } else if (step.id === 'vocals') {
@@ -7403,24 +7408,28 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                             ? await handleCreateProject()
                             : await handleGenerateImage(outputs.visual);
                         } else if (step.id === 'video') {
+                          const previousVideo = mediaUrlsRef.current.video;
                           await handleGenerateVideo(outputs.video);
+                          retrySucceeded = Boolean(mediaUrlsRef.current.video && mediaUrlsRef.current.video !== previousVideo);
                         } else if (step.id === 'mux') {
                           const muxVideo = mediaUrlsRef.current.video;
                           const muxAudio = mediaUrlsRef.current.mixedAudio || mediaUrlsRef.current.audio;
-                          if (muxVideo && muxAudio) await autoMuxVideoWithAudio(muxVideo, muxAudio, headers);
+                          if (muxVideo && muxAudio) retrySucceeded = await autoMuxVideoWithAudio(muxVideo, muxAudio, headers);
                         } else if (step.id === 'final') {
-                          await handleCreateFinalMix();
+                          retrySucceeded = await handleCreateFinalMix();
                         }
                         updatePipelineStep(
                           step.id,
                           retrySucceeded ? 'done' : 'error',
-                          retrySucceeded ? '' : (lastAudioErrorRef.current || 'The asset was not created. Please retry when the provider is ready.')
+                          retrySucceeded ? '' : ((step.id === 'beat-audio' || step.id === 'vocals') && lastAudioErrorRef.current
+                            ? lastAudioErrorRef.current : 'This step did not finish. Review the saved outputs before retrying.')
                         );
                       } catch (retryErr) {
                         console.error('[Orchestrator] Pipeline retry error:', retryErr);
                         updatePipelineStep(step.id, 'error', retryErr?.message || `Retry failed for ${step.label}.`);
                         toast.error(`Retry failed for: ${step.label}`, { id: 'orch-retry' });
                       } finally {
+                        retryStepLock.current = false;
                         setRetryingStep(null);
                       }
                     }}
@@ -7435,7 +7444,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                       cursor: retryingStep === step.id ? 'not-allowed' : 'pointer'
                     }}
                   >
-                    {retryingStep === step.id ? '...' : 'Retry'}
+                    {retryingStep === step.id ? 'Retrying…' : step.id === 'image' && mediaUrls.image ? 'Retry saving artwork' : 'Retry this step'}
                   </button>
                 )}
                 {step.status === 'active' && step.startTime && (
@@ -8017,11 +8026,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               }}>
                 <Settings size={14} color="var(--studio-warning, #806023)" />
                 <span style={{ fontSize: '0.75rem', fontWeight: '700', color: "var(--studio-warning, #806023)", textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  {outputFormat === 'music' ? 'Musical Voice & Style' : 'Voice Engine'}
+                  {outputFormat === 'music' ? 'Vocal settings' : 'Voice Engine'}
                 </span>
               </div>
               <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-              <select
+              {outputFormat === 'music' ? <button type="button" className="btn-pill glass" onClick={openSongVoiceSettings}>Change song voice</button> : <select
                 value={
                   (voiceStyle === 'cloned' && voiceSampleUrl) 
                     ? (savedVoices.find(v => v.url === voiceSampleUrl) ? `saved-${savedVoices.find(v => v.url === voiceSampleUrl).id}` : 'cloned')
@@ -8056,15 +8065,14 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   outline: 'none'
                 }}
               >
-                {outputFormat === 'music' && <option value="cloned" disabled={!personalVoiceStatus.available}>My approved singing reference</option>}
-                {outputFormat !== 'music' && <optgroup label="🎙️ Your Voice">
+                <optgroup label="🎙️ Your Voice">
                   <option value="cloned" disabled={!personalVoiceStatus.available}>
                     {clonedVoiceId ? `✨ My Voice — ${personalVoiceStatus.label}` : '✨ My Voice (Create it below)'}
                   </option>
                   {savedVoices.filter(voice => voice.voiceId || voice.provider === 'elevenlabs-ivc').map(voice => (
                     <option key={voice.id} value={`saved-${voice.id}`}>🎙️ {voice.name || 'Saved Voice'}</option>
                   ))}
-                </optgroup>}
+                </optgroup>
                 <optgroup label="🔥 Studio Performers — Male">
                   <option value="singer">Original melodic singer</option>
                   <option value="rapper">Deep, commanding rapper</option>
@@ -8076,7 +8084,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   <option value="singer-female">Warm, soulful R&amp;B singer</option>
                   <option value="singer-female-pop">Bright, clear pop singer</option>
                 </optgroup>
-              </select>
+              </select>}
 
               {/* Righteous Quality / Output Format Selector */}
               <select
@@ -8101,7 +8109,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               </select>
 
               {/* Voice Sample Upload */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              {outputFormat !== 'music' && <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <input
                     type="file"
@@ -8286,10 +8294,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                     )}
                   </div>
                 )}
-              </div>
+              </div>}
 
               {/* Saved Voices Library Mini-List */}
-              {savedVoices.length > 0 && (
+              {outputFormat !== 'music' && savedVoices.length > 0 && (
                 <div style={{ marginTop: '8px', background: "var(--studio-surface, #fbf8f1)", borderRadius: '8px', padding: '10px' }}>
                   <div style={{ fontSize: '0.75rem', color: "var(--studio-muted, #646c64)", marginBottom: '6px', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                     My Voice Library

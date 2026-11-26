@@ -1,7 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
+const performerStyles = [
+  ['singer', 'Original melodic singer'], ['rapper', 'Deep, commanding rapper'],
+  ['rapper-melodic', 'Smooth melodic R&B / rap singer'], ['rapper-young', 'Young trap performer'],
+  ['rapper-female', 'Powerful, bold rapper'], ['singer-female', 'Warm, soulful R&B singer'],
+  ['singer-female-pop', 'Bright, clear pop singer'],
+];
+
+function referenceLabel(item, index) {
+  const date = item.createdAt ? new Date(item.createdAt) : null;
+  const duration = item.quality?.duration ?? item.excerpt?.duration;
+  const details = [date && !Number.isNaN(date.getTime()) && date.toLocaleDateString(),
+    Number.isFinite(duration) && `${Math.round(duration)} sec`].filter(Boolean);
+  return `${item.name || 'Singing reference'} · ${[...details, `#${index + 1}`].join(' · ')}`;
+}
+
 export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid, accountId, references, onReferencesChange,
-  voiceSource, onVoiceSourceChange, personalReferenceId, onPersonalReferenceChange, onLibraryChange, lyricsExcerpt, onLyricsExcerptChange }) {
+  voiceSource, onVoiceSourceChange, voiceStyle, onVoiceStyleChange, personalReferenceId, onPersonalReferenceChange, onLibraryChange, lyricsExcerpt, onLyricsExcerptChange }) {
   const [library, setLibrary] = useState([]);
   const [file, setFile] = useState(null);
   const [sourceKind, setSourceKind] = useState('song');
@@ -87,7 +102,11 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
       const asset = await upload(file);
       if (!isCurrent()) return;
       const result = await request('/api/v2/singing-references/prepare', { assetId: asset.assetId, sourceKind, startSeconds: Number(start), durationSeconds: Number(length), consentConfirmed: true, name: file.name });
-      if (isCurrent()) { setPrepared(result.reference); setListened(false); }
+      if (isCurrent()) {
+        setLibrary(items => [result.reference, ...items.filter(item => item.id !== result.reference.id)]);
+        setPrepared(result.reference);
+        setListened(false);
+      }
     });
   }
 
@@ -101,19 +120,24 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     });
   }
 
-  return <details className="song-references-panel">
-    <summary>Voice &amp; optional references <span>{voiceSource === 'personal' ? 'Your singing reference' : 'Original MiniMax performer'} · {references.length} style references</span></summary>
+  const pendingReviews = library.filter(item => item.status === 'needs-listening-review');
+  return <details id="song-voice-settings" className="song-references-panel">
+    <summary>Song voice &amp; references <span>{voiceSource === 'personal' ? 'My voice audition' : 'Studio performer'} · {references.length} style references</span></summary>
     <div className="song-references-content">
       <label>Vocal identity<select value={voiceSource} disabled={!!busy} onChange={e => onVoiceSourceChange(e.target.value)}>
-        <option value="studio">Original studio performer — no sample needed</option><option value="personal">My permitted singing voice</option>
+        <option value="studio">Studio performer — no sample needed</option><option value="personal">My voice audition</option>
       </select></label>
+      {voiceSource === 'studio' && <label>Performer style<select value={performerStyles.some(([key]) => key === voiceStyle) ? voiceStyle : 'singer'} disabled={!!busy} onChange={event => onVoiceStyleChange(event.target.value)}>
+        {performerStyles.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select></label>}
+      <p>To mix a vocal you already recorded, use Upload in Project Studio.</p>
       <p>Style references guide musical qualities, not voice identity. Remove them at any time; original uploads stay in your private library.</p>
       <ul>{references.map((item, i) => <li key={item.assetId || item.url}><span>{item.name || `Reference ${i + 1}`}</span><button type="button" disabled={!!busy} aria-label={`Remove ${item.name || `reference ${i + 1}`}`} onClick={() => onReferencesChange(references.filter((_, index) => index !== i))}>Remove</button></li>)}</ul>
       <label>Add style reference (up to 3)<input type="file" accept="audio/*" disabled={!!busy || references.length >= 3} onChange={addReference} /></label>
       {voiceSource === 'personal' && <section aria-label="Personal singing reference">
         <p>Personal voice is a short musical audition, not a guaranteed clone or a full-length song. Your original file is preserved. For a song sample, we isolate its vocal excerpt first.</p>
         <label>Approved singing reference<select value={personalReferenceId || ''} disabled={!!busy} onChange={e => onPersonalReferenceChange(library.find(item => item.id === e.target.value) || null)}>
-          <option value="">Choose or prepare a reference</option>{library.filter(item => item.status === 'ready').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+          <option value="">Choose or prepare a reference</option>{library.filter(item => item.status === 'ready').map((item, index) => <option key={item.id} value={item.id}>{referenceLabel(item, index)}</option>)}
         </select></label>
         <label>Lyrics for this audition (1–400 characters)<textarea value={lyricsExcerpt} onChange={e => onLyricsExcerptChange(e.target.value)} rows={4} aria-describedby="personal-lyrics-capacity" /></label>
         <p id="personal-lyrics-capacity">{lyricsExcerpt.length}/400 characters. Choose the exact verse or hook to perform. We will not truncate or repeat it.</p>
@@ -124,6 +148,13 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
           <label className="song-reference-confirm"><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (!e.target.checked) { setPrepared(null); setListened(false); } }} disabled={!!busy} />I own this singing voice or have the singer’s explicit permission to clone it.</label>
           <button type="button" onClick={prepare} disabled={!!busy || !file || !consent}>Prepare audition</button>
         </details>
+        {pendingReviews.length > 0 && <label>Resume listening review<select value={prepared?.id || ''} disabled={!!busy} onChange={event => {
+          setPrepared(pendingReviews.find(item => item.id === event.target.value) || null);
+          setListened(false);
+        }}>
+          <option value="">Choose a prepared audition</option>
+          {pendingReviews.map((item, index) => <option key={item.id} value={item.id}>{referenceLabel(item, index)}</option>)}
+        </select></label>}
         {prepared && <div className="song-reference-audition"><strong>Listen before using this voice</strong><audio controls src={prepared.url} preload="metadata" /><p>Check for one clear singer, correct excerpt, noise and separation artifacts. Audio checks do not verify identity or artistic quality.</p>
           <label className="song-reference-confirm"><input type="checkbox" checked={listened} onChange={e => setListened(e.target.checked)} />I listened: this excerpt contains only the permitted singer and is suitable for my audition.</label>
           <button type="button" disabled={!listened || !!busy} onClick={approve}>Approve &amp; use this singing reference</button>

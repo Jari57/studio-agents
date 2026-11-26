@@ -11,6 +11,10 @@ import { BEAT_GENERATION_ENDPOINT, beatGenerationRequest } from '../../utils/bea
 import { auth } from '../../firebase';
 import { accountRequestHeaders } from '../../utils/accountStorage.mjs';
 import { restoreProjectOutputs } from '../../utils/projectRestore.mjs';
+import { projectTakes } from '../../utils/projectTakes.mjs';
+import { useSongAudioMetadata } from '../../utils/useSongAudioMetadata';
+import { songAudioIssue } from '../../utils/deliveryReadiness.mjs';
+import ProjectTakeReview from './ProjectTakeReview';
 import { vocalGenerationRequest, requestVocalGeneration, vocalTakeAsset, projectWithVocalTake } from '../../utils/vocalGeneration.mjs';
 
 const createRequestId = (prefix) => `${prefix}-${typeof crypto?.randomUUID === 'function'
@@ -131,10 +135,12 @@ export default function CanvasView({
     });
   }, [selectedProject?.assets, PRODUCTION_STAGES]);
 
-  const canvasCompletionPercent = useMemo(() => {
-    const completed = pipelineStatus.filter(s => s.status === 'complete').length;
-    return Math.round((completed / PRODUCTION_STAGES.length) * 100);
-  }, [pipelineStatus, PRODUCTION_STAGES.length]);
+  const takes = useMemo(() => projectTakes(selectedProject), [selectedProject]);
+  const currentMaster = takes.find(take => take.id === 'current')?.master;
+  const masterMetadata = useSongAudioMetadata(currentMaster);
+  const projectStatus = currentMaster && !masterMetadata ? 'Checking saved audio'
+    : currentMaster && !songAudioIssue(masterMetadata) ? 'Ready to listen'
+      : takes.length ? 'Needs review' : 'Draft';
 
   // A musician does not think in seven disconnected tools. Keep the detailed
   // asset taxonomy below, but organize the workspace around the four creative
@@ -152,11 +158,6 @@ export default function CanvasView({
       return { ...step, complete: completedStages.length === step.stages.length, assetCount };
     });
   }, [pipelineStatus]);
-
-  const nextJourneyStep = useMemo(
-    () => musicianJourney.find(step => !step.complete) || musicianJourney[musicianJourney.length - 1],
-    [musicianJourney]
-  );
 
   const focusJourneyStep = useCallback((step) => {
     const firstAssetStage = step.stages.find(key => {
@@ -517,7 +518,7 @@ export default function CanvasView({
         borderBottom: '1px solid rgba(var(--studio-ink-rgb),0.06)', background: 'rgba(var(--studio-ink-rgb),0.02)',
         flexWrap: 'wrap'
       }}>
-        <button onClick={() => setActiveTab('hub')} className="btn-icon-circle back-btn" style={{ flexShrink: 0 }}>
+        <button onClick={() => setActiveTab('hub')} aria-label="Back to projects" className="btn-icon-circle back-btn" style={{ flexShrink: 0 }}>
           <ArrowLeft size={20} />
         </button>
 
@@ -564,15 +565,15 @@ export default function CanvasView({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
             <span className="badge" style={{ fontSize: '0.7rem' }}>{selectedProject.category || 'General'}</span>
             <span style={{ fontSize: '0.75rem', color: 'var(--studio-muted)' }}>{selectedProject.date || 'Just now'}</span>
-            <span style={{
+            <span role="status" style={{
               fontSize: '0.7rem', padding: '2px 10px', borderRadius: '20px',
-              background: canvasCompletionPercent === 100
+              background: projectStatus === 'Ready to listen'
                 ? 'rgba(86, 105, 84, 0.2)'
                 : 'rgba(163, 66, 41, 0.15)',
-              color: canvasCompletionPercent === 100 ? 'var(--studio-sage)' : 'var(--studio-accent)',
+              color: projectStatus === 'Ready to listen' ? 'var(--studio-sage)' : 'var(--studio-accent)',
               fontWeight: '600'
             }}>
-              {canvasCompletionPercent}% complete
+              {projectStatus}
             </span>
           </div>
         </div>
@@ -591,7 +592,7 @@ export default function CanvasView({
             <Layers size={18} />
           </button>
           <button
-            className="btn-pill primary"
+            className="btn-pill glass"
             onClick={() => setShowStudioSession(true)}
             style={{ fontSize: '0.8rem', flex: isMobile ? '1 1 auto' : undefined }}
             title="Open multi-track session mixer"
@@ -599,11 +600,11 @@ export default function CanvasView({
             <LayoutGrid size={14} /> {isMobile ? 'Mix' : 'Session Mixer'}
           </button>
           <button
-            className="btn-pill primary"
+            className="btn-pill glass"
             onClick={() => setShowOrchestrator(true)}
             style={{ fontSize: '0.8rem', flex: isMobile ? '1 1 auto' : undefined }}
           >
-            <Sparkles size={14} /> {isMobile ? 'Create' : 'Open Orchestrator'}
+            <Sparkles size={14} /> Creation tools
           </button>
         </div>
       </div>
@@ -621,12 +622,17 @@ export default function CanvasView({
           <div>
             <div style={{ color: 'var(--studio-muted)', fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase' }}>Your next move</div>
             <div style={{ color: 'var(--studio-ink)', fontSize: isMobile ? '1rem' : '1.12rem', fontWeight: 750, marginTop: '3px' }}>
-              {nextJourneyStep.complete ? 'Your release package is ready to review.' : `Build the ${nextJourneyStep.label.toLowerCase()} of this release.`}
+              {takes.length ? 'Review your saved audio' : 'Start with the song brief'}
             </div>
-            <div style={{ color: 'var(--studio-muted)', fontSize: '0.78rem', marginTop: '3px' }}>{nextJourneyStep.helper}</div>
+            <div style={{ color: 'var(--studio-muted)', fontSize: '0.78rem', marginTop: '3px' }}>{takes.length ? 'Listen to the current master or compare earlier takes.' : 'Describe the sound and choose how to create the vocal.'}</div>
           </div>
-          <button className="btn-pill primary" onClick={() => { focusJourneyStep(nextJourneyStep); setShowOrchestrator(true); }} style={{ alignSelf: isMobile ? 'flex-start' : 'center', whiteSpace: 'nowrap' }}>
-            <Sparkles size={14} /> Continue creating
+          <button className="btn-pill primary" onClick={() => {
+            if (!takes.length) { setShowOrchestrator(true); return; }
+            const heading = document.getElementById('project-take-heading');
+            heading?.focus();
+            heading?.scrollIntoView({ block: 'nearest' });
+          }} style={{ alignSelf: isMobile ? 'flex-start' : 'center', whiteSpace: 'nowrap' }}>
+            <Sparkles size={14} /> {takes.length ? 'Listen to takes' : 'Open song brief'}
           </button>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: `repeat(${isMobile ? 2 : 4}, minmax(0, 1fr))`, gap: '8px' }}>
@@ -648,7 +654,7 @@ export default function CanvasView({
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
                   <StepIcon size={16} style={{ color: step.color }} />
                   <span style={{ color: step.complete ? 'var(--studio-sage)' : 'var(--studio-muted)', fontSize: '0.67rem', fontWeight: 700 }}>
-                    {step.complete ? 'Done' : step.assetCount ? `${step.assetCount} saved` : 'Next'}
+                    {step.assetCount ? `${step.assetCount} saved` : 'No assets'}
                   </span>
                 </div>
                 <div style={{ fontWeight: 750, fontSize: '0.87rem', marginTop: '10px' }}>{step.label}</div>
@@ -663,6 +669,7 @@ export default function CanvasView({
           </button>
         )}
       </section>
+      <ProjectTakeReview key={selectedProject.id} takes={takes} onMix={() => setShowStudioSession(true)} />
 
       {/* Retained only for explicitly flagged legacy projects while their saved
           production-stage metadata is migrated to the musician-first journey. */}
@@ -1607,14 +1614,6 @@ export default function CanvasView({
                         <LayoutGrid size={13} /> Open Mixer
                       </button>
                     )}
-                    {/* Always show Orchestrator option for full control */}
-                    <button
-                      onClick={() => setShowOrchestrator(true)}
-                      className="btn-pill"
-                      style={{ fontSize: '0.75rem', padding: '5px 12px', background: 'rgba(var(--studio-ink-rgb),0.05)', color: 'var(--studio-muted)' }}
-                    >
-                      <Sparkles size={13} /> Full Orchestrator
-                    </button>
                   </div>
                 </>
               );

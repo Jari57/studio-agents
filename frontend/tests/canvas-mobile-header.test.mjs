@@ -11,7 +11,7 @@ const header = source.slice(source.indexOf('<div className="project-canvas-heade
 const compiled = ts.transpileModule(`function Header({ isMobile, editingProjectName = false }) {
   const selectedProject = { name: 'A long artwork-only project name that must remain readable', category: 'Art' };
   const projectNameDraft = selectedProject.name;
-  const canvasCompletionPercent = 25;
+  const projectStatus = 'Draft';
   const showCanvasSidebar = false;
   const noop = () => {};
   const setActiveTab = noop, setShowCanvasSidebar = noop, setShowStudioSession = noop, setShowOrchestrator = noop;
@@ -30,7 +30,7 @@ test('mobile project header reserves a full-width second row for every action an
   assert.match(markup, /A long artwork-only project name that must remain readable/);
   assert.match(markup, /title="Project Details"/);
   assert.match(markup, /> Mix<\/button>/);
-  assert.match(markup, /> Create<\/button>/);
+  assert.match(markup, /> Creation tools<\/button>/);
   assert.equal((markup.match(/<button/g) || []).length, 4, 'Back, details, mixer, and create remain present');
 });
 
@@ -38,7 +38,7 @@ test('desktop keeps compact header controls and mobile rename stays within the t
   const desktop = renderToStaticMarkup(React.createElement(Header, { isMobile: false }));
   assert.match(desktop, /class="project-canvas-header"[^>]*display:flex/);
   assert.match(desktop, /Session Mixer/);
-  assert.match(desktop, /Open Orchestrator/);
+  assert.match(desktop, /Creation tools/);
   const editing = renderToStaticMarkup(React.createElement(Header, { isMobile: true, editingProjectName: true }));
   assert.match(editing, /<input[^>]*width:100%;min-width:0;box-sizing:border-box/);
 });

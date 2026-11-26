@@ -53,7 +53,7 @@ test('artwork-only selection starts at zero of one and does not request a full s
 test('an art description is saveable progress but not a completed image', () => {
   const html = renderHub({ outputs: { visual: 'A composition in rust and ivory' } });
   assert.match(html, /0\/1 selected outputs ready • 1 remaining/);
-  assert.match(html, /Save Progress/);
+  assert.match(html, /Save to Project/);
   assert.doesNotMatch(html, /Production Complete|master-ready/);
 });
 
@@ -61,8 +61,8 @@ test('the generated image completes only the requested artwork output', () => {
   const html = renderHub({ outputs: { visual: 'Art direction' }, mediaUrls: { image: 'https://example.test/art.png' } });
   assert.match(html, /1\/1 selected outputs ready • 0 remaining/);
   assert.match(html, /Selected outputs ready/);
-  assert.match(html, /Publish to Hub/);
-  assert.match(html, /optional tools, not requirements for this selection/);
+  assert.match(html, /Save to Project/);
+  assert.match(html, /Listen to your selected outputs/);
   assert.doesNotMatch(html, /master-ready|4 remaining/);
 });
 
@@ -75,7 +75,7 @@ test('restored extra media does not inflate the selected counter or hide saving'
   assert.match(html, /1\/2 selected outputs ready • 1 remaining/);
   assert.match(html, /Still to create: <strong>Beat<\/strong>/);
   assert.match(html, /saved, not selected/);
-  assert.match(html, /Save Progress/);
+  assert.match(html, /Save to Project/);
   assert.doesNotMatch(html, /-1 remaining|5\/4/);
 });
 
@@ -83,7 +83,7 @@ test('zero selected outputs has a useful empty state and finite progress', () =>
   const html = renderHub({ selectedAgents: {}, outputs: { visual: 'Saved art direction' } });
   assert.match(html, /No outputs selected — choose generators above/);
   assert.match(html, /Existing outputs stay available to save and review/);
-  assert.match(html, /Save Progress/);
+  assert.match(html, /Save to Project/);
   assert.doesNotMatch(html, /NaN|Infinity|Selected outputs ready/);
 });
 
