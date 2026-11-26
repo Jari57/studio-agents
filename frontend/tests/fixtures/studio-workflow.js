@@ -9,7 +9,7 @@ function WorkflowFixture() {
   const [style, setStyle] = useState('singer');
   return React.createElement(React.Fragment, null,
     React.createElement(SongReferencesPanel, {
-      backendUrl: location.origin, getHeaders: async () => ({ Authorization: 'Bearer fixture', 'Content-Type': 'application/json' }),
+      backendUrl: window.studioFixtureBackend, getHeaders: async () => ({ Authorization: 'Bearer fixture', 'Content-Type': 'application/json' }),
       currentUid: () => 'fixture', accountId: 'fixture', references: [], onReferencesChange() {},
       voiceSource: voice, onVoiceSourceChange: setVoice, voiceStyle: style, onVoiceStyleChange: setStyle,
       personalReferenceId: reference?.id, onPersonalReferenceChange: setReference,

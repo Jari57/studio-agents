@@ -1,5 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 
 const FRONTEND_URL = process.env.FRONTEND_URL!;
@@ -53,28 +54,41 @@ test.describe('release smoke checks', () => {
     test.setTimeout(30000);
     const audition = { id: 'pending', name: 'Hook.mp3', status: 'needs-listening-review', url: '/fixture/audition.wav', quality: { duration: 25 } };
     const actions: string[] = [];
-    await page.route(/\/api\/v2\/singing-references(?:\/.*)?$/, async route => {
-      const path = new URL(route.request().url()).pathname;
-      actions.push(path);
-      await route.fulfill({ json: path.endsWith('/approve') ? { reference: { ...audition, status: 'ready' } } : { references: [audition] } });
+    const fixture = createServer((request, response) => {
+      response.setHeader('Access-Control-Allow-Origin', FRONTEND_URL);
+      response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      if (request.method === 'OPTIONS') { response.writeHead(204).end(); return; }
+      actions.push(`${request.method} ${request.url}`);
+      request.resume();
+      const result = request.url?.endsWith('/approve') ? { reference: { ...audition, status: 'ready' } } : { references: [audition] };
+      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
     });
-    await page.route('**/fixture/*.wav', route => route.fulfill({ status: 404 }));
-    await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
-    await page.addScriptTag({ type: 'module', url: '/tests/fixtures/studio-workflow.js' });
-    await page.getByText('Song voice & references', { exact: false }).first().click();
-    await page.getByLabel('Performer style').selectOption('rapper-young');
-    await page.getByLabel('Vocal identity').selectOption('personal');
-    await page.getByLabel('Resume listening review').selectOption('pending');
-    await expect(page.getByRole('button', { name: 'Approve & use this singing reference' })).toBeDisabled();
-    await page.getByLabel(/I listened/).check();
-    await page.getByRole('button', { name: 'Approve & use this singing reference' }).click();
-    await expect(page.getByLabel('Approved singing reference')).toHaveValue('pending');
-    await page.getByLabel('Take', { exact: true }).selectOption('earlier');
-    await page.getByLabel('Track', { exact: true }).selectOption('vocal');
-    await expect(page.getByLabel('Play vocal')).toHaveAttribute('src', '/fixture/vocal.wav');
-    await page.getByLabel('Take', { exact: true }).selectOption('current');
-    await expect(page.getByLabel('Play master')).toHaveAttribute('src', '/fixture/current.wav');
-    expect(actions).toEqual(['/api/v2/singing-references', '/api/v2/singing-references/pending/approve']);
+    await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = fixture.address();
+      if (!address || typeof address === 'string') throw new Error('Fixture port unavailable');
+      await page.addInitScript(url => Object.assign(window, { studioFixtureBackend: url }), `http://127.0.0.1:${address.port}`);
+      await page.route('**/fixture/*.wav', route => route.fulfill({ status: 404 }));
+      await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
+      await page.addScriptTag({ type: 'module', url: '/tests/fixtures/studio-workflow.js' });
+      await page.getByText('Song voice & references', { exact: false }).first().click();
+      await page.getByLabel('Performer style').selectOption('rapper-young');
+      await page.getByLabel('Vocal identity').selectOption('personal');
+      await page.getByLabel('Resume listening review').selectOption('pending');
+      await expect(page.getByRole('button', { name: 'Approve & use this singing reference' })).toBeDisabled();
+      await page.getByLabel(/I listened/).check();
+      await page.getByRole('button', { name: 'Approve & use this singing reference' }).click();
+      await expect.poll(() => actions).toEqual(['GET /api/v2/singing-references', 'POST /api/v2/singing-references/pending/approve']);
+      await expect(page.getByLabel('Approved singing reference')).toHaveValue('pending');
+      await page.getByLabel('Take', { exact: true }).selectOption('earlier');
+      await page.getByLabel('Track', { exact: true }).selectOption('vocal');
+      await expect(page.getByLabel('Play vocal')).toHaveAttribute('src', '/fixture/vocal.wav');
+      await page.getByLabel('Take', { exact: true }).selectOption('current');
+      await expect(page.getByLabel('Play master')).toHaveAttribute('src', '/fixture/current.wav');
+    } finally {
+      fixture.close();
+    }
   });
 
   test('public validation and protected data boundaries respond safely', async ({ request }) => {
