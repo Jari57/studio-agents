@@ -4,12 +4,12 @@ import {
   Sparkles, Mic, MicOff, FileText, Video as VideoIcon, RefreshCw, Zap, 
   Music, Image as ImageIcon, Download, FolderPlus, Volume2, VolumeX, X,
   Loader2, Maximize2, Users, Eye, Edit3, Trash2, Copy, Lightbulb,
-  Settings, CheckCircle2, Lock as LockIcon, User, CircleHelp,
-  ChevronUp, ChevronDown, Upload, Share2, ExternalLink, Globe, Dna, Disc
+  Settings, CheckCircle2, User, CircleHelp,
+  ChevronDown, Upload, Share2, ExternalLink, Globe, Dna, Disc
 } from 'lucide-react';
 import { BACKEND_URL, AGENTS, getCreatorMode } from '../constants';
 import toast from 'react-hot-toast';
-import { db, auth, doc, setDoc, updateDoc, increment, getDoc } from '../firebase';
+import { db, auth, doc, updateDoc, getDoc } from '../firebase';
 import { deleteDoc } from 'firebase/firestore';
 import { formatImageSrc, formatAudioSrc, formatVideoSrc } from '../utils/mediaUtils';
 import { Analytics } from '../utils/analytics';
@@ -307,7 +307,6 @@ function GeneratorCard({
   onRegenerate = null,
   onEdit = null,
   onDelete = null,
-  // onSaveToProject = null, - unused
   onDownload = null,
   onSpeak = null,
   isSpeaking = false,
@@ -1357,10 +1356,6 @@ function ProductionControlHub({
   handleGenerateProfessionalMusicVideo,
   handleCreateFinalMix,
   handleCreateProject,
-  setShowPreviewModal,
-  setMaximizedSlot,
-  visualType,
-  setVisualType,
   isMobile,
   orchestratorBpm = 120,
   mixVocalVolume,
@@ -1403,7 +1398,6 @@ function ProductionControlHub({
   // Media presence
   const hasBeat = !!mediaUrls.audio;
   const hasVocalMedia = !!mediaUrls.vocals || !!mediaUrls.lyricsVocal;
-  const hasVocals = hasVocalMedia || !!outputs.lyrics;
   const hasVideo = !!mediaUrls.video;
   const hasVisual = !!mediaUrls.image;
   const hasDnaImage = !!(visualDnaUrl || videoDnaUrl);
@@ -1651,7 +1645,7 @@ function ProductionControlHub({
         background: "var(--studio-surface, #fbf8f1)",
         borderRadius: '16px',
         padding: isMobile ? '16px' : '24px',
-        border: `1px solid ${(hasBeat || hasVocalMedia) ? "var(--studio-border, #d8d5c9)" : "var(--studio-border, #d8d5c9)"}`,
+        border: "1px solid var(--studio-border, #d8d5c9)",
         marginBottom: '24px',
         boxShadow: "none",
         opacity: (hasBeat || hasVocalMedia) ? 1 : 0.7
@@ -1847,7 +1841,7 @@ function ProductionControlHub({
                   display: 'flex',
                   alignItems: 'center',
                   gap: '10px',
-                  boxShadow: (hasBeat || hasVocalMedia) ? "none" : 'none',
+                  boxShadow: "none",
                   transition: 'all 0.3s ease',
                   flex: 1,
                   justifyContent: 'center',
@@ -2364,7 +2358,6 @@ export default function StudioOrchestratorV2({
   const [isSaved, setIsSaved] = useState(!!existingProject); // Existing projects start as saved
   const [isSavingProject, setIsSavingProject] = useState(false);
   const savingProjectRef = useRef(false);
-  const [visualType, setVisualType] = useState('image'); // 'image' or 'video' for final mix output
   const [quickMode, setQuickMode] = useState(() => restoreProductionConfig(existingProject).quickMode);
   const [quickGenre, setQuickGenre] = useState(() => restoreProductionConfig(existingProject).quickGenre);
   const [quickOutcome, setQuickOutcome] = useState(() => restoreProductionConfig(existingProject).quickOutcome);
@@ -2405,7 +2398,6 @@ export default function StudioOrchestratorV2({
   const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState(localStorage.getItem('studio_elevenlabs_voice_id') || '');
   const [isUploadingSample, setIsUploadingSample] = useState(false);
   const [savedVoices, setSavedVoices] = useState([]); // List of voices saved in Firestore
-  const [loadingVoices, setLoadingVoices] = useState(false);
   const [elVoices, setElVoices] = useState([]); // ElevenLabs professional voices
   const [loadingElVoices, setLoadingElVoices] = useState(false);
   const [voiceCatalogCheck, setVoiceCatalogCheck] = useState({ status: 'idle', ownerUid: null });
@@ -2812,7 +2804,6 @@ export default function StudioOrchestratorV2({
     if (!isOpen || !auth.currentUser) return;
     let cancelled = false;
     const fetchVoiceLibrary = async () => {
-      setLoadingVoices(true);
       try {
         const headers = await getHeaders();
         if (!headers.Authorization) return;
@@ -2834,8 +2825,6 @@ export default function StudioOrchestratorV2({
         }
       } catch (err) {
         console.error('[Orchestrator] Error fetching voice library:', err);
-      } finally {
-        if (!cancelled) setLoadingVoices(false);
       }
     };
     fetchVoiceLibrary();
@@ -3910,7 +3899,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       // Generate visual BEFORE video so they share the same visual identity.
       // Audio can run in parallel with visual. Video description runs after visual.
       const otherSlots = activeSlots.filter(([s]) => s !== 'lyrics');
-      const visualSlot = otherSlots.find(([s]) => s === 'visual');
       const videoSlot = otherSlots.find(([s]) => s === 'video');
       const parallelSlots = otherSlots.filter(([s]) => s !== 'video' && !(coherentSongRun && s === 'audio'));
       if (coherentSongRun && !outputsRef.current.audio) {
@@ -9354,10 +9342,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               handleGenerateProfessionalMusicVideo={handleGenerateProfessionalMusicVideo}
               handleCreateFinalMix={handleCreateFinalMix}
               handleCreateProject={handleCreateProject}
-              setShowPreviewModal={setShowPreviewModal}
-              setMaximizedSlot={setMaximizedSlot}
-              visualType={visualType}
-              setVisualType={setVisualType}
               isMobile={isMobile}
               orchestratorBpm={projectBpm}
               mixVocalVolume={mixVocalVolume}

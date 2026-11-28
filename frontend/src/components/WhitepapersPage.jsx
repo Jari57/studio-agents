@@ -1,10 +1,9 @@
 ﻿import React, { useState } from 'react';
 import { 
   FileText, ChevronRight, Book, Lightbulb,
-  Zap, ArrowLeft, CheckCircle, Info, AlertTriangle, 
-  Target, Shield, Code, TrendingUp, Sparkles, Star
+  Zap, ArrowLeft, CheckCircle, AlertTriangle
 } from 'lucide-react';
-import { AGENT_WHITEPAPER, DEFAULT_WHITEPAPER } from '../data/agentWhitepapers';
+import { AGENT_WHITEPAPER } from '../data/agentWhitepapers';
 
 const FormattedContent = ({ content, accentColor = 'var(--studio-accent)' }) => {
   if (!content) return null;
@@ -388,7 +387,6 @@ These resources are educational, not legal advice, attorney services, or a guara
       };
     }
     // Fallback: use generic template for agents without custom whitepaper data
-    const fallback = DEFAULT_WHITEPAPER;
     return {
       id: agent.id,
       title: `${agent.name}: Technical Deep Dive`,

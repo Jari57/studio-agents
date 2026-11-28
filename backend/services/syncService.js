@@ -1,5 +1,4 @@
 const ffmpeg = require('fluent-ffmpeg');
-const path = require('path');
 const Replicate = require('replicate');
 
 /**
@@ -14,10 +13,10 @@ const replicate = new Replicate({
 
 /**
  * Performs high-precision audio/video muxing with beat-synced visual pulses.
- * @param {Object} options { audioPath, videoPath, outputPath, beats, bpm, energy }
+ * @param {Object} options { audioPath, videoPath, outputPath, beats, bpm }
  */
 async function createBillboardSyncVideo(options, logger) {
-  const { audioPath, videoPath, outputPath, beats = [], bpm = 120, energy = 5 } = options;
+  const { audioPath, videoPath, outputPath, beats = [], bpm = 120 } = options;
   
   return new Promise((resolve, reject) => {
     try {
@@ -30,7 +29,6 @@ async function createBillboardSyncVideo(options, logger) {
       // 2. High-fidelity audio muxing with zero-latency alignment.
       // 3. Sub-frame precision visual cuts.
 
-      let filterParams = [];
       const bpmInterval = 60 / bpm; // seconds between beats
       
       // Generate visual pulses based on beats or BPM if beats are missing

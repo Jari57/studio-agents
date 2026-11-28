@@ -1,18 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 
-export function useSongAudioMetadata(url) {
+export function useSongAudioMetadata(url, onResult) {
   const [result, setResult] = useState(null);
+  const report = useEffectEvent(metadata => onResult?.(metadata));
   useEffect(() => {
     if (!url) return;
     const audio = new Audio();
     let finished = false;
+    const timeout = setTimeout(() => finish('unavailable'), 12000);
     function finish(status, duration) {
       if (finished) return;
       finished = true;
       clearTimeout(timeout);
-      setResult({ url, status, duration });
+      const metadata = { url, status, duration };
+      setResult(metadata);
+      report(metadata);
     }
-    const timeout = setTimeout(() => finish('unavailable'), 12000);
     audio.preload = 'metadata';
     audio.onloadedmetadata = () => finish('loaded', audio.duration);
     audio.onerror = () => finish('unavailable');

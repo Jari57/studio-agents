@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
-  Award, Music, Mic, Video, Image, FileText, Zap, Star, Crown, 
-  Trophy, Flame, Sparkles, Target, Heart, Disc, Film, Globe, 
-  TrendingUp, Users, Rocket, Lock, Check, ChevronRight
+  Music, Mic, Video, Image, FileText, Zap, Star, Crown,
+  Trophy, Flame, Target, Heart, Disc, Film, Globe,
+  TrendingUp, Users, Rocket, Lock, Check
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 

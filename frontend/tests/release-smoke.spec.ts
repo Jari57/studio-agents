@@ -50,6 +50,28 @@ test.describe('release smoke checks', () => {
     await expect(response.json()).resolves.toMatchObject({ status: 'healthy' });
   });
 
+  test('library upload stays busy and surfaces a network failure', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'The upload regression is exercised in Chromium.');
+    let allowResponse!: () => void;
+    const pending = new Promise<void>(resolve => { allowResponse = resolve; });
+    await page.route('**/api/upload-asset', async route => {
+      await pending;
+      await route.abort('failed');
+    });
+    await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
+    await page.addScriptTag({ type: 'module', url: '/tests/fixtures/media-library.js' });
+    await page.getByRole('button', { name: 'Audio', exact: true }).click();
+    try {
+      await page.locator('input[type=file]').first().setInputFiles({ name: 'qa.wav', mimeType: 'audio/wav', buffer: Buffer.from('upload fixture') });
+      await expect(page.getByRole('button', { name: 'Uploading...' })).toBeDisabled();
+    } finally {
+      allowResponse();
+    }
+    await expect(page.getByText('Upload error', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Upload', exact: true })).toBeEnabled();
+    await expect(page.locator('input[type=file]').first()).toHaveValue('');
+  });
+
   test('producer canvas skips a short preferred master and still allows explicit comparison', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'This regression requires local PCM decoding.');
     await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });

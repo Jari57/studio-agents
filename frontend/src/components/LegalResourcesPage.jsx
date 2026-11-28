@@ -1,8 +1,7 @@
 ﻿import React, { useState } from 'react';
 import { 
   Shield, ChevronRight, FileText, Tv, CreditCard,
-  ArrowLeft, BookOpen, CheckCircle, AlertCircle, Scale,
-  Gavel, HelpCircle, FileCheck, Info, Clock, AlertTriangle, Target
+  ArrowLeft, BookOpen, CheckCircle, Gavel, AlertTriangle, Target
 } from 'lucide-react';
 
 const FormattedLegalContent = ({ content, accentColor }) => {

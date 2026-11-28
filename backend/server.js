@@ -96,15 +96,8 @@ const { mountSingingReferenceRoutes } = require('./services/singingReferenceRout
 const { analyzeSongReferences } = require('./services/songReferenceAnalysis');
 const { readRemoteMedia } = require('./services/safeMediaDownload');
 const { analyzeMusicBeats } = require('./services/beatDetectionService');
-const {
-  getVideoMetadata,
-  downloadFile: downloadVideoFile
-} = require('./services/videoCompositionService');
-const {
-  generateSyncedMusicVideo,
-  generateVideoSegments,
-  generateSegmentedPrompts
-} = require('./services/videoGenerationOrchestrator');
+const { getVideoMetadata } = require('./services/videoCompositionService');
+const { generateSyncedMusicVideo } = require('./services/videoGenerationOrchestrator');
 const {
   mixAudioFromUrls,
   getMixPreset,
@@ -118,10 +111,8 @@ const {
   downloadSource,
   convertAudioToWav,
   convertAudioToMp3,
-  getMediaInfo,
   cleanupFiles,
-  ensureTempDir,
-  QUALITY_PRESETS
+  ensureTempDir
 } = require('./services/formatConversionService');
 
 // Audio processing imports
@@ -678,14 +669,6 @@ const requireAdmin = (req, res, next) => {
   }
   req.user.isAdmin = true;
   logger.info(`✅ Admin access granted: ${req.user.email}`);
-  next();
-};
-
-// Check if user is admin (doesn't block, just sets flag)
-const _checkAdmin = (req, res, next) => {
-  if (isVerifiedAdmin(req.user, ADMIN_EMAILS)) {
-    req.user.isAdmin = true;
-  }
   next();
 };
 
@@ -2557,7 +2540,6 @@ app.get('/api/admin/stats', verifyFirebaseToken, requireAdmin, async (req, res) 
     let newUsersMonth = 0;
     let activeUsersDay = 0;
     let activeUsersWeek = 0;
-    let totalRevenue = 0;
     const tierCounts = { free: 0, creator: 0, studio: 0, pro: 0, lifetime: 0 };
     const signupsByDay = {};
     const creditDistribution = { '0': 0, '1-10': 0, '11-50': 0, '51-100': 0, '100+': 0 };
@@ -2605,9 +2587,6 @@ app.get('/api/admin/stats', verifyFirebaseToken, requireAdmin, async (req, res) 
     // Credit pricing model
     const CREDIT_PRICE_MAP = { 10: 1.99, 50: 7.99, 150: 19.99, 500: 49.99 };
     const SUB_PRICES = { creator: 4.99, studio: 14.99, lifetime: 99.00 };
-    const MONTHLY_COST_PER_GEN = {
-      text: 0.001, vocal: 0.03, beat: 0.07, image: 0.03, video: 0.15, orchestrate: 0.05
-    };
     
     // Calculate MRR from paid subscribers
     let mrr = 0;
@@ -5688,7 +5667,7 @@ Do NOT include any other text.`
           }
         }
         return null;
-      } catch (e) {
+      } catch {
         clearTimeout(ttsTimeout);
         return null;
       }
@@ -6781,7 +6760,7 @@ Do NOT include any other text.`
                 });
               }
             }
-          } catch (uploadErr) { logger.warn('Cloud save failed'); }
+          } catch { logger.warn('Cloud save failed'); }
         }
       }
       
@@ -6855,7 +6834,7 @@ app.post('/api/generate-audio', verifyFirebaseToken, requireAuthOrFreeLimit, che
   try {
     const { 
       prompt, bpm: rawBpm = 90, durationSeconds: rawDuration = req.body?.duration ?? 60, genre = 'hip-hop', mood = 'chill',
-      referenceAudio, engine = 'auto', highMusicality = true, seed = -1, stem = 'Full Mix',
+      referenceAudio, engine = 'auto', seed = -1, stem = 'Full Mix',
       quality = 'standard', outputFormat = 'music', songStructure = 'full',
       arrangement = null  // Array of {type, label, bars} from ArrangementEditor
     } = req.body;
@@ -6870,7 +6849,6 @@ app.post('/api/generate-audio', verifyFirebaseToken, requireAuthOrFreeLimit, che
     if (requestedBeatSeconds !== durationSeconds) {
       logger.info(`🎵 Beat duration clamped to policy: requested ${requestedBeatSeconds}s → ${durationSeconds}s`);
     }
-    const strictPremiumBeat = quality === 'premium' || quality === 'ultra';
     if (!prompt) {
       await refundCredits(req, 'beat request missing prompt');
       return res.status(400).json({ error: 'Prompt is required' });
@@ -7659,7 +7637,6 @@ app.post('/api/distribute/soundcloud', verifyFirebaseToken, requireAuth, generat
     }
 
     const soundcloudToken = process.env.SOUNDCLOUD_ACCESS_TOKEN;
-    const soundcloudClientId = process.env.SOUNDCLOUD_CLIENT_ID;
 
     if (!soundcloudToken) {
       return res.status(503).json({
@@ -7896,7 +7873,6 @@ app.post('/api/sync/creme-de-la-creme', verifyFirebaseToken, requireAuth, checkC
     }, logger);
 
     // 4. UPLOAD FINAL MASTERPIECE TO STORAGE
-    const bucket = getStorageBucket();
     const fileName = `creme_de_la_creme_${Date.now()}.mp4`;
     const result = await uploadToStorage(finalPath, req.user.uid, fileName, 'video/mp4');
 
@@ -7961,19 +7937,6 @@ app.post('/api/mux-audio-video', verifyFirebaseToken, requireAuth, generationLim
     ]);
 
     logger.info('🎬 Files downloaded, probing durations');
-
-    // ── Probe durations so we can loop video to match audio ──
-    const probeDuration = (filePath) => new Promise((resolve) => {
-      execFile(ffmpegStatic, [
-        '-i', filePath,
-        '-show_entries', 'format=duration',
-        '-v', 'quiet',
-        '-of', 'csv=p=0'
-      ], { timeout: 15000 }, (_err, stdout) => {
-        // ffmpeg-static doesn't include ffprobe, so fall back to parsing stderr
-        resolve(null);
-      });
-    });
 
     // Use ffmpeg stderr to get duration (works without ffprobe)
     const getDuration = (filePath) => new Promise((resolve) => {
@@ -8052,7 +8015,7 @@ app.post('/api/mux-audio-video', verifyFirebaseToken, requireAuth, generationLim
       } else {
         await runFfmpeg(true);
       }
-    } catch (firstErr) {
+    } catch {
       logger.info('🎬 Retrying mux with re-encode (codec incompatibility)');
       await runFfmpeg(false);
     }
@@ -8144,8 +8107,6 @@ app.post('/api/generate-video', verifyFirebaseToken, requireAuth, checkCreditsFo
       });
     }
 
-    // Cap video duration per provider limits and log if truncated
-    const requestedDuration = durationSeconds;
     logger.info('Starting video generation', { 
       promptLength: enhancedPrompt.length, 
       hasReference: !!referenceImage,
@@ -8291,33 +8252,6 @@ app.post('/api/generate-video', verifyFirebaseToken, requireAuth, checkCreditsFo
     res.status(500).json({ error: 'Video generation failed', details: safeErrorDetail(error) });
   }
 });
-
-// Demo video URL generator - returns a sample video URL for testing
-function _generateDemoVideoUrl(prompt) {
-  // Use a reliable public sample video (Big Buck Bunny or similar)
-  // This ensures the player controls (play, seek, fullscreen) work correctly
-  // instead of a 1-frame static blob.
-  const sampleVideos = [
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
-    "https://storage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoyrides.mp4"
-  ];
-  
-  // Pick one based on prompt length to be deterministic but varied
-  const index = prompt.length % sampleVideos.length;
-  return sampleVideos[index];
-}
-
-// ── Video proxy: store authed URLs in a short-lived map, serve via /api/video-proxy/:id ──
-const videoProxyMap = new Map(); // id → { url, expiresAt }
-// Periodic cleanup for videoProxyMap (every 5 minutes)
-setInterval(() => {
-  const now = Date.now();
-  for (const [id, entry] of videoProxyMap) {
-    if (now > entry.expiresAt) videoProxyMap.delete(id);
-  }
-}, 5 * 60 * 1000);
-// crypto already imported at top of file
 
 // ── Replace video audio track with user's music using ffmpeg ──
 const ffmpeg = require('fluent-ffmpeg');
@@ -8760,56 +8694,9 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000);
 
-// Cleanup expired entries every 5 minutes
-setInterval(() => {
-  const now = Date.now();
-  for (const [id, entry] of videoProxyMap) {
-    if (now > entry.expiresAt) videoProxyMap.delete(id);
-  }
-}, 5 * 60 * 1000);
-
-function createVideoProxyUrl(authenticatedUrl, req) {
-  const id = crypto.randomBytes(16).toString('hex');
-  videoProxyMap.set(id, {
-    url: authenticatedUrl,
-    userId: req.user?.uid || null,
-    expiresAt: Date.now() + 30 * 60 * 1000
-  }); // 30 min TTL
-  // Return relative path so it works through Vercel's /api/* rewrite in production
-  return `/api/video-proxy/${id}`;
-}
-
-app.get('/api/video-proxy/:id', verifyFirebaseToken, requireAuth, async (req, res) => {
-  const entry = videoProxyMap.get(req.params.id);
-  if (!entry || Date.now() > entry.expiresAt || entry.userId !== req.user.uid) {
-    return res.status(404).json({ error: 'Video expired or not found' });
-  }
-  try {
-    const upstream = await fetch(entry.url);
-    if (!upstream.ok) return res.status(502).json({ error: 'Upstream fetch failed' });
-    res.set('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
-    res.set('Cache-Control', 'private, max-age=1800');
-    const { Readable } = require('stream');
-    const readable = Readable.fromWeb(upstream.body);
-    readable.on('error', (err) => {
-      logger.error('Video proxy stream error', { error: err.message });
-      if (!res.headersSent) {
-        res.status(502).json({ error: 'Video stream interrupted' });
-      } else {
-        res.destroy();
-      }
-    });
-    res.on('close', () => {
-      // Client disconnected — destroy upstream to prevent memory leak
-      readable.destroy();
-    });
-    readable.pipe(res);
-  } catch (err) {
-    logger.error('Video proxy error', err);
-    if (!res.headersSent) {
-      res.status(500).json({ error: 'Proxy error' });
-    }
-  }
+// Older clients may retain a proxy URL. Preserve its authenticated expired-link response.
+app.get('/api/video-proxy/:id', verifyFirebaseToken, requireAuth, (_req, res) => {
+  res.status(404).json({ error: 'Video expired or not found' });
 });
 
 // ── Video status endpoint: frontend polls this to check video operation progress ──
@@ -12306,7 +12193,7 @@ app.post('/api/video-metadata', verifyFirebaseToken, requireAuth, apiLimiter, as
  * Fast conversions respond synchronously; slow ones return a conversionId for polling
  */
 app.post('/api/convert-format', verifyFirebaseToken, requireAuth, async (req, res) => {
-  const { sourceUrl, targetFormat = 'wav', assetId, sourceType = 'audio', quality = 'cd' } = req.body;
+  const { sourceUrl, targetFormat = 'wav', assetId, quality = 'cd' } = req.body;
   const userId = req.user.uid;
 
   if (!sourceUrl) {

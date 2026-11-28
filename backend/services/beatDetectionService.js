@@ -100,7 +100,6 @@ function detectBeatMarkers(audioBuffer, sampleRate, targetDurationMs) {
     // Parameters for beat detection
     const FRAME_SIZE = 2048; // samples per frame
     const HOP_SIZE = 512; // samples to advance
-    const ENERGY_THRESHOLD = 0.3; // threshold for peak detection (0-1)
     
     // Compute frame energies
     const frameEnergies = [];

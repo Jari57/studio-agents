@@ -8,8 +8,6 @@ import {
   ShieldCheck, 
   Activity,
   Music,
-  Download,
-  Share2,
   Clock,
   ArrowUpRight,
   LayoutDashboard,

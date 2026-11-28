@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Sparkles, Music, Image, Film, Mic, Zap, Play, Volume2, CheckCircle } from 'lucide-react';
+import { Sparkles, Music, Image, Film, Zap, Play, Volume2, CheckCircle } from 'lucide-react';
 
 /**
  * HeroProductDemo — Cinematic auto-playing product showcase
@@ -216,7 +216,6 @@ export default function HeroProductDemo({ onTryIt }) {
   const [activeStep, setActiveStep] = useState(-1);
   const [completedSteps, setCompletedSteps] = useState([]);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [cycleCount, setCycleCount] = useState(0);
   const timeoutRef = useRef(null);
   const containerRef = useRef(null);
   const isVisibleRef = useRef(false);
@@ -262,7 +261,6 @@ export default function HeroProductDemo({ onTryIt }) {
       // Loop after showing final state
       timeoutRef.current = setTimeout(() => {
         if (!isVisibleRef.current) { resetDemo(); return; }
-        setCycleCount(c => c + 1);
         startDemo();
       }, 5000);
       return;

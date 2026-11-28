@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
   ArrowLeft, Zap, Music, Image, Video, Mic2,
-  ChevronRight, CheckCircle, Clock, Play, Eye,
+  ChevronRight, Clock, Eye,
   Layers, Share2, BarChart3, TrendingUp, Sparkles,
   Calendar, Megaphone, Smartphone, Globe, Users,
-  FileText, Download, Target, Repeat, ArrowRight
+  FileText, Download, Target, Repeat
 } from 'lucide-react';
 
 // ============================================================
@@ -19,7 +19,6 @@ const ORANGE = 'var(--studio-accent)';
 const EMERALD = 'var(--studio-sage)';
 const GOLD = 'var(--studio-accent)';
 const INDIGO = 'var(--studio-sage)';
-const RED = 'var(--studio-accent)';
 
 const PREP_STEPS = [
   {

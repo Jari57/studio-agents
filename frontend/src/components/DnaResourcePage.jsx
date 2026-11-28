@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import {
   ArrowLeft, Dna, Upload, Image, Music, FileText, Video,
   Zap, Shield, Sparkles, Target, ChevronRight, CheckCircle,
-  Layers, Fingerprint, Brain, Palette, Mic, Globe,
-  Play, Star, BookOpen, HelpCircle, Lightbulb, Eye,
+  Layers, Fingerprint, Brain, Play, Star, HelpCircle, Lightbulb, Eye,
   RefreshCw, Lock, Award, TrendingUp
 } from 'lucide-react';
 

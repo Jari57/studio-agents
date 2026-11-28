@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  X, Type, Download, RotateCcw, Check, Sliders,
-  Move, Bold, Italic, AlignLeft, AlignCenter, AlignRight,
-  Plus, Trash2, ChevronDown
+  X, Type, Download, RotateCcw, Check, Move, Bold, Italic, AlignLeft, AlignCenter, AlignRight,
+  Trash2
 } from 'lucide-react';
 
 const FONTS = [

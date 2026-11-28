@@ -144,16 +144,22 @@ export default function ProducerCanvas({
   const signature = producerRenderSignature(session);
   const chosenMix = savedMixes.find(asset => asset.id === selectedMixId);
   const selectedMix = chosenMix || defaultProducerMix(savedMixes, project, signature, rejectedMixUrls);
-  const mixMetadata = useSongAudioMetadata(selectedMix?.audioUrl);
+  function rejectInvalidDefault(metadata) {
+    if (chosenMix || !metadata || !songAudioIssue(metadata)) return;
+    const { url } = metadata;
+    setRejectedMixUrls(previous => previous.includes(url) ? previous : [...previous, url]);
+  }
+  const mixMetadata = useSongAudioMetadata(selectedMix?.audioUrl, metadata => {
+    if (!playing) rejectInvalidDefault(metadata);
+  });
   const mixIssue = selectedMix ? songAudioIssue(mixMetadata) : '';
   const matchesCurrent = selectedMix?.metadata?.renderSignature === signature;
   const sessionIssues = producerSessionIssues(session);
 
-  useEffect(() => {
-    const url = selectedMix?.audioUrl;
-    if (chosenMix || playing || !url || !mixMetadata || mixMetadata.status === 'checking' || !mixIssue) return;
-    setRejectedMixUrls(previous => previous.includes(url) ? previous : [...previous, url]);
-  }, [chosenMix, playing, selectedMix?.audioUrl, mixMetadata, mixIssue]);
+  const finishPlayback = () => {
+    onPlayingChange(false);
+    rejectInvalidDefault(mixMetadata);
+  };
 
   useEffect(() => {
     const audio = reviewAudio.current;
@@ -227,7 +233,7 @@ export default function ProducerCanvas({
               </select></label>
               <audio key={selectedMix.audioUrl} ref={reviewAudio} src={selectedMix.audioUrl} preload="metadata" controls aria-label="Rendered mix playback"
                 onLoadedData={() => setPlaybackError('')}
-                onPlay={() => onPlayingChange(true)} onPause={() => onPlayingChange(false)} onEnded={() => onPlayingChange(false)}
+                onPlay={() => onPlayingChange(true)} onPause={finishPlayback} onEnded={finishPlayback}
                 onError={() => { onPlayingChange(false); setPlaybackError('This saved mix could not load. Your source tracks are unchanged; retry or render another version.'); }} />
               <a href={selectedMix.audioUrl} target="_blank" rel="noreferrer"><Download size={14} /> Download this mix</a>
             </>}

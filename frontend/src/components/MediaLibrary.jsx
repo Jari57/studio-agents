@@ -2,10 +2,19 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Mic, Music, Image as ImageIcon, Video as VideoIcon, Trash2, Play, Pause,
-  Upload, Download, Eye, Search, Filter, RotateCw, Volume2, X, Check,
-  ChevronDown, Loader2, AlertCircle, Layers, Plus, Edit3, Save, Share2, Wand2
+  Upload, Download, Eye, Search, Volume2, X, Loader2, AlertCircle, Layers, Plus, Edit3, Save, Wand2
 } from 'lucide-react';
 import { BACKEND_URL } from '../constants';
+
+function readMediaFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.onabort = () => reject(new Error('File reading was interrupted.'));
+    reader.readAsDataURL(file);
+  });
+}
 
 /**
  * MediaLibrary — Unified asset manager for voices, audio, images & video.
@@ -160,7 +169,7 @@ export default function MediaLibrary({ user, authToken, isMobile, toast, onUseAs
       } else {
         toast?.error('Failed to delete asset');
       }
-    } catch (err) {
+    } catch {
       toast?.error('Delete failed');
     }
     setDeleteConfirm(null);
@@ -172,13 +181,7 @@ export default function MediaLibrary({ user, authToken, isMobile, toast, onUseAs
     setCloning(true);
     try {
       // Convert files to base64
-      const samplePromises = cloneSamples.map(file => new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(reader.result);
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      }));
-      const base64Samples = await Promise.all(samplePromises);
+      const base64Samples = await Promise.all(cloneSamples.map(readMediaFile));
 
       const res = await fetch(`${BACKEND_URL}/api/voice-clone`, {
         method: 'POST',
@@ -223,7 +226,7 @@ export default function MediaLibrary({ user, authToken, isMobile, toast, onUseAs
       } else {
         toast?.error('Failed to delete voice');
       }
-    } catch (err) {
+    } catch {
       toast?.error('Delete failed');
     }
     setDeleteConfirm(null);
@@ -242,47 +245,44 @@ export default function MediaLibrary({ user, authToken, isMobile, toast, onUseAs
   };
 
   const handleFileSelected = async (e) => {
-    const file = e.target.files?.[0];
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
 
     const maxSize = 100 * 1024 * 1024; // 100MB
     if (file.size > maxSize) {
       toast?.error('File too large (max 100MB)');
+      input.value = '';
       return;
     }
 
     setUploadingType(activeCategory);
     try {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const base64 = reader.result;
-        const res = await fetch(`${BACKEND_URL}/api/upload-asset`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`
-          },
-          body: JSON.stringify({
-            data: base64,
-            fileName: file.name,
-            mimeType: file.type,
-            assetType: activeCategory === 'images' ? 'image' : activeCategory === 'videos' ? 'video' : 'audio'
-          })
-        });
-        if (res.ok) {
-          toast?.success(`${file.name} uploaded`);
-          // Refresh the list
-          fetchAssets(activeCategory);
-        } else {
-          toast?.error('Upload failed');
-        }
-      };
-      reader.readAsDataURL(file);
-    } catch (err) {
+      const base64 = await readMediaFile(file);
+      const res = await fetch(`${BACKEND_URL}/api/upload-asset`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`
+        },
+        body: JSON.stringify({
+          data: base64,
+          fileName: file.name,
+          mimeType: file.type,
+          assetType: activeCategory === 'images' ? 'image' : activeCategory === 'videos' ? 'video' : 'audio'
+        })
+      });
+      if (res.ok) {
+        toast?.success(`${file.name} uploaded`);
+        fetchAssets(activeCategory);
+      } else {
+        toast?.error('Upload failed');
+      }
+    } catch {
       toast?.error('Upload error');
     } finally {
       setUploadingType(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      input.value = '';
     }
   };
 
