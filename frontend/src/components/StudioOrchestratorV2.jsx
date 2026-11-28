@@ -1895,7 +1895,7 @@ function ProductionControlHub({
                     gap: '8px',
                     minHeight: '50px'
                   }}
-                  title="Export 24-bit WAV stems with BPM metadata for Pro Tools, Logic, Ableton, FL Studio"
+                  title="Export 24-bit WAV stems with BPM metadata and check their timing against the master"
                 >
                   <Download size={16} /> DAW Stems (WAV)
                 </button>
@@ -6266,7 +6266,15 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       a.download = projectName + ' - Stems Pack.zip';
       a.click();
       URL.revokeObjectURL(url);
-      toast.success('Stems Pack ready - import into Pro Tools, Logic, or Ableton', { id: 'stems-pack', duration: 6000 });
+      const alignment = response.headers.get('X-Studio-Stem-Alignment');
+      if (alignment === 'unverified') {
+        toast('Stems Pack downloaded. Check alignment against the master when importing.', { id: 'stems-pack', duration: 8000 });
+      } else {
+        const message = alignment === 'corrected' || alignment === 'already-aligned'
+          ? 'Stems Pack ready. Import all tracks at the same start point.'
+          : 'Stems Pack ready to import into your DAW.';
+        toast.success(message, { id: 'stems-pack', duration: 6000 });
+      }
     } catch (err) {
       devWarn('[StemsPack] Error:', err.message);
       toast.error('Stems export failed: ' + err.message, { id: 'stems-pack' });

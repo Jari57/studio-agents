@@ -9256,6 +9256,7 @@ app.post('/api/export-stems-zip', verifyFirebaseToken, requireAuth, generationLi
   const os = require('os');
   const ffmpegStatic = require('ffmpeg-static');
   const ffmpegLib = require('fluent-ffmpeg');
+  const { alignStemsForExport } = require('./services/stemExportAlignment');
   ffmpegLib.setFfmpegPath(ffmpegStatic);
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-stems-'));
@@ -9273,7 +9274,8 @@ app.post('/api/export-stems-zip', verifyFirebaseToken, requireAuth, generationLi
   try {
     const zipFiles = [];
     const manifest = { version: 1, exportedAt: new Date().toISOString(), bpm: bpm || null,
-      timing: 'Original source timing retained; alignment is not independently certified.',
+      timing: 'Original timing kept. A master, accompaniment, and vocal are needed to check alignment.',
+      alignment: { status: 'not-checked' },
       format: '24-bit PCM WAV, 44.1 kHz stereo',
       fidelity: 'WAV conversion does not restore information lost in a compressed source.', files: [] };
     const safe = (s) => String(s).replace(/[^a-zA-Z0-9 ._-]/g, '_').substring(0, 60) || 'Studio Project';
@@ -9318,6 +9320,23 @@ app.post('/api/export-stems-zip', verifyFirebaseToken, requireAuth, generationLi
       return res.status(422).json({ error: 'All stem conversions failed — check that audio URLs are accessible' });
     }
 
+    if (zipFiles.length === 3) {
+      const [master, beat, vocal] = zipFiles;
+      const alignment = alignStemsForExport(master.data, beat.data, vocal.data);
+      manifest.alignment.status = alignment.status;
+      if (alignment.status === 'corrected') {
+        beat.data = alignment.beat;
+        vocal.data = alignment.vocal;
+        const { stemDelaySamples, stemDelayMs } = alignment;
+        Object.assign(manifest.alignment, { stemDelaySamples, stemDelayMs });
+        manifest.timing = 'Shared timing offset corrected. Import all files at the same start point.';
+      } else if (alignment.status === 'already-aligned') {
+        manifest.timing = 'Timing matched the master. Import all files at the same start point.';
+      } else {
+        manifest.timing = 'Original timing kept. A reliable shared offset could not be confirmed. Check alignment when importing.';
+      }
+    }
+
     // README with DAW import instructions
     const readme = [
       `Project: ${projectName}`,
@@ -9347,6 +9366,8 @@ app.post('/api/export-stems-zip', verifyFirebaseToken, requireAuth, generationLi
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${zipName}"`);
     res.setHeader('Content-Length', zipBuf.length);
+    res.setHeader('X-Studio-Stem-Alignment', manifest.alignment.status);
+    res.setHeader('Access-Control-Expose-Headers', 'X-Studio-Stem-Alignment');
     res.send(zipBuf);
 
     logger.info('✅ Stems ZIP exported', { files: zipFiles.length, bytes: zipBuf.length });
