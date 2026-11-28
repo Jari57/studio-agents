@@ -568,6 +568,7 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
   // --- UI TOGGLES & INTERACTION ---
   const [showOrchestrator, setShowOrchestrator] = useState(false);
   const [vocalEntry, setVocalEntry] = useState(null);
+  const vocalEntryForProject = vocalEntry?.projectId === (selectedProject?.id ?? null) ? vocalEntry : null;
   const [showStudioSession, setShowStudioSession] = useState(false);
   const [sessionTracks, setSessionTracks] = useState({ 
     audio: null, vocal: null, visual: null,
@@ -2294,8 +2295,7 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
   };
 
   const openPersonalVocalWorkflow = (brief) => {
-    setVocalEntry({ brief });
-    setSelectedProject(null);
+    setVocalEntry({ brief, projectId: selectedProject?.id ?? null });
     setShowOrchestrator(true);
   };
   // If startOrchestrator prop is true, open the AI orchestrator directly
@@ -14224,9 +14224,9 @@ ABSOLUTE RULES (violating any = failure):
         {/* Studio Orchestrator (New Clean Interface) */}
         <Suspense fallback={<LazyFallback />}>
           <StudioOrchestrator
-            key={`${user?.uid || 'guest'}:${selectedProject?.id || (vocalEntry ? 'my-voice' : 'unassigned')}`}
+            key={`${user?.uid || 'guest'}:${selectedProject?.id || 'unassigned'}:${vocalEntryForProject ? 'my-voice' : 'default'}`}
             isOpen={showOrchestrator}
-            vocalEntry={selectedProject ? null : vocalEntry}
+            vocalEntry={vocalEntryForProject}
             onClose={() => {
               setShowOrchestrator(false);
               setVocalEntry(null);

@@ -2255,7 +2255,7 @@ export default function StudioOrchestratorV2({
   // ═══════════════════════════════════════════════════════════════════════════════
   // STATE MANAGEMENT
   // ═══════════════════════════════════════════════════════════════════════════════
-  const [songIdea, setSongIdea] = useState(existingProject?.name || vocalEntry?.brief || '');
+  const [songIdea, setSongIdea] = useState(vocalEntry?.brief || existingProject?.name || '');
   const [language, setLanguage] = useState(existingProject?.language || 'English');
   const [style, setStyle] = useState(existingProject?.style || 'Modern Hip-Hop');
   const [duration, setDuration] = useState(existingProject?.duration || 120);
@@ -2727,7 +2727,7 @@ export default function StudioOrchestratorV2({
     if (!Object.values(productionConfig.selectedAgents).some(Boolean)) {
       setExpandedSections(prev => ({ ...prev, agentSelection: true }));
     }
-    setSongIdea(existingProject?.songIdea || existingProject?.name || vocalEntry?.brief || '');
+    setSongIdea(vocalEntry?.brief || existingProject?.songIdea || existingProject?.name || '');
     setLanguage(existingProject?.language || 'English');
     setStyle(existingProject?.style || 'Modern Hip-Hop');
     setDuration(existingProject?.duration || 120);
@@ -2739,22 +2739,20 @@ export default function StudioOrchestratorV2({
     
     // Restore new project metadata
     setReferenceSongUrl(existingProject?.referenceSongUrl || null);
-    const restoredSession = songSessionState(existingProject?.songSession || (vocalEntry && !existingProject
-      ? { voiceSource: 'personal', voiceStyle: 'cloned' }
-      : { referenceSongUrl: existingProject?.referenceSongUrl }));
+    const restoredSession = songSessionState(existingProject?.songSession || { referenceSongUrl: existingProject?.referenceSongUrl });
     setSongReferences(restoredSession.references);
     setReferenceSongUrl(restoredSession.referenceSongUrl);
     setPersonalReferenceId(restoredSession.personalReferenceId);
     setPersonalLyricsExcerpt(restoredSession.personalLyricsExcerpt);
-    setVoiceSource(restoredSession.voiceSource);
+    setVoiceSource(vocalEntry ? 'personal' : restoredSession.voiceSource);
     setVoiceSampleUrl(restoredSession.voiceSampleUrl);
-    setVoiceStyle(restoredSession.voiceStyle);
+    setVoiceStyle(vocalEntry ? 'cloned' : restoredSession.voiceStyle);
     setGenre(restoredSession.genre);
     setRapStyle(restoredSession.rapStyle);
     setMixPreset(restoredSession.mixPreset);
     setMixVocalVolume(restoredSession.mixVocalVolume);
     setMixBeatVolume(restoredSession.mixBeatVolume);
-    setOutputFormat(restoredSession.outputFormat);
+    setOutputFormat(vocalEntry ? 'music' : restoredSession.outputFormat);
     setActivePerformance(restoredSession.performance);
     setRenderedMixSignature(restoredSession.renderedMixSignature);
     setSongStructure(restoredSession.songStructure);
@@ -2783,7 +2781,7 @@ export default function StudioOrchestratorV2({
     // Restore voice/generation settings from vocal asset metadata
     for (const asset of [...(existingProject.assets || [])].reverse()) {
       if (!existingProject.songSession && (asset.type === 'vocal' || asset.type === 'mix') && asset.settings) {
-        if (asset.settings.voiceStyle) setVoiceStyle(asset.settings.voiceStyle);
+        if (asset.settings.voiceStyle && !vocalEntry) setVoiceStyle(asset.settings.voiceStyle);
         if (asset.settings.elevenLabsVoiceId) {
           setElevenLabsVoiceId(asset.settings.elevenLabsVoiceId);
           if (asset.settings.voiceStyle === 'cloned') {
@@ -2793,7 +2791,7 @@ export default function StudioOrchestratorV2({
         }
         if (asset.settings.voiceSampleUrl) setVoiceSampleUrl(asset.settings.voiceSampleUrl);
         if (asset.settings.vocalQuality) setVocalQuality(asset.settings.vocalQuality);
-        if (asset.settings.outputFormat) setOutputFormat(asset.settings.outputFormat);
+        if (asset.settings.outputFormat && !vocalEntry) setOutputFormat(asset.settings.outputFormat);
         devLog('[Orchestrator] Restored voice settings from asset', asset.id);
         break; // Use most recent vocal/mix asset
       }
