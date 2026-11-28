@@ -3,9 +3,9 @@ import { createRoot } from 'react-dom/client';
 import ProducerCanvas from '../../src/components/studio/ProducerCanvas.jsx';
 
 // A decoded two-second PCM file exercises actual browser media metadata.
-{
+function makeAudio(duration) {
   const rate = 8000;
-  const bytes = new ArrayBuffer(44 + rate * 2 * 2);
+  const bytes = new ArrayBuffer(44 + rate * 2 * duration);
   const wav = new DataView(bytes);
   const label = (offset, value) => {
     [...value].forEach((char, index) => wav.setUint8(offset + index, char.charCodeAt(0)));
@@ -22,11 +22,19 @@ import ProducerCanvas from '../../src/components/studio/ProducerCanvas.jsx';
   wav.setUint16(34, 16, true);
   label(36, 'data');
   wav.setUint32(40, bytes.byteLength - 44, true);
-  const audioUrl = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+  return URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }));
+}
+
+{
+  const audioUrl = makeAudio(2);
+  const assets = [{ id: 'legacy', type: 'master', title: 'Legacy master', audioUrl }];
+  if (new URL(import.meta.url).searchParams.has('comparison')) {
+    assets.push({ id: 'full', type: 'master', title: 'Longer master', audioUrl: makeAudio(7) });
+  }
   const mount = document.createElement('div');
   document.body.append(mount);
   createRoot(mount).render(React.createElement(ProducerCanvas, {
-    project: { assets: [{ id: 'legacy', type: 'master', title: 'Legacy master', audioUrl }] },
+    project: { assets, mediaUrls: { mixedAudio: audioUrl } },
     session: { tracks: [] }, onPlayingChange() {},
   }));
 }

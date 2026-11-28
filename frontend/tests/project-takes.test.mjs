@@ -27,3 +27,11 @@ test('the mixer prefers an arrangement render and falls back to the canonical ma
   assert.equal(defaultProducerMix(mixes, project, 'layout').audioUrl, 'rendered');
   assert.equal(defaultProducerMix(mixes, project, 'other').audioUrl, 'canonical');
 });
+
+test('automatic mixer selection skips a rejected short master and keeps it if all takes fail', () => {
+  const short = { audioUrl: 'short', metadata: { renderSignature: 'layout' } };
+  const full = { audioUrl: 'full' };
+  const project = { mediaUrls: { mixedAudio: 'short' } };
+  assert.equal(defaultProducerMix([short, full], project, 'layout', ['short']), full);
+  assert.equal(defaultProducerMix([short, full], project, 'layout', ['short', 'full']), short);
+});

@@ -21,11 +21,13 @@ export function producerRenderSignature(session = {}) {
   });
 }
 
-export function defaultProducerMix(mixes, project, renderSignature) {
+export function defaultProducerMix(mixes, project, renderSignature, rejectedUrls = []) {
   const { media } = restoreProjectOutputs(project);
-  return mixes.find(mix => mix.metadata?.renderSignature === renderSignature)
-    || (media.mixedAudio && mixes.find(mix => mix.audioUrl === media.mixedAudio))
-    || mixes[0];
+  const eligible = mixes.filter(mix => !rejectedUrls.includes(mix.audioUrl));
+  const candidates = eligible.length ? eligible : mixes;
+  return candidates.find(mix => mix.metadata?.renderSignature === renderSignature)
+    || (media.mixedAudio && candidates.find(mix => mix.audioUrl === media.mixedAudio))
+    || candidates[0];
 }
 
 export function producerAudioLibrary(project, projects = [], search = '') {

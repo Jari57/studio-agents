@@ -124,6 +124,7 @@ export default function ProducerCanvas({
   const [librarySearch, setLibrarySearch] = useState('');
   const [libraryScope, setLibraryScope] = useState('project');
   const [selectedMixId, setSelectedMixId] = useState(null);
+  const [rejectedMixUrls, setRejectedMixUrls] = useState([]);
   const [playbackError, setPlaybackError] = useState('');
 
   const tracks = Array.isArray(session?.tracks) ? session.tracks : EMPTY_TRACKS;
@@ -141,11 +142,18 @@ export default function ProducerCanvas({
   }, [audioAssets, tracks]);
   const savedMixes = useMemo(() => producerSavedMixes(project), [project]);
   const signature = producerRenderSignature(session);
-  const selectedMix = savedMixes.find(asset => asset.id === selectedMixId) || defaultProducerMix(savedMixes, project, signature);
+  const chosenMix = savedMixes.find(asset => asset.id === selectedMixId);
+  const selectedMix = chosenMix || defaultProducerMix(savedMixes, project, signature, rejectedMixUrls);
   const mixMetadata = useSongAudioMetadata(selectedMix?.audioUrl);
   const mixIssue = selectedMix ? songAudioIssue(mixMetadata) : '';
   const matchesCurrent = selectedMix?.metadata?.renderSignature === signature;
   const sessionIssues = producerSessionIssues(session);
+
+  useEffect(() => {
+    const url = selectedMix?.audioUrl;
+    if (chosenMix || playing || !url || !mixMetadata || mixMetadata.status === 'checking' || !mixIssue) return;
+    setRejectedMixUrls(previous => previous.includes(url) ? previous : [...previous, url]);
+  }, [chosenMix, playing, selectedMix?.audioUrl, mixMetadata, mixIssue]);
 
   useEffect(() => {
     const audio = reviewAudio.current;
@@ -215,7 +223,7 @@ export default function ProducerCanvas({
             <p>New renders use 10 Studio credits; administrator exemptions apply. Replaying or downloading an existing mix uses no generation credits.</p>
             {selectedMix && <>
               <label>Compare saved mixes<select aria-label="Compare saved mixes" value={selectedMix.id} onChange={event => { onPlayingChange(false); setSelectedMixId(event.target.value); }}>
-                {savedMixes.map(mix => <option key={mix.id} value={mix.id}>{mix.title}</option>)}
+                {savedMixes.map(mix => <option key={mix.id} value={mix.id}>{mix.title}{rejectedMixUrls.includes(mix.audioUrl) ? ' · short or unavailable' : ''}</option>)}
               </select></label>
               <audio key={selectedMix.audioUrl} ref={reviewAudio} src={selectedMix.audioUrl} preload="metadata" controls aria-label="Rendered mix playback"
                 onLoadedData={() => setPlaybackError('')}

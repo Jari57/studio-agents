@@ -50,6 +50,19 @@ test.describe('release smoke checks', () => {
     await expect(response.json()).resolves.toMatchObject({ status: 'healthy' });
   });
 
+  test('producer canvas skips a short preferred master and still allows explicit comparison', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'This regression requires local PCM decoding.');
+    await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
+    await page.addScriptTag({ type: 'module', url: '/tests/fixtures/legacy-producer-audio.js?comparison' });
+    const review = page.getByRole('region', { name: 'Mix review' });
+    const selector = review.getByRole('combobox', { name: 'Compare saved mixes' });
+    await expect(selector).toHaveValue('full');
+    await expect.poll(() => review.locator('audio').evaluate(audio => audio.duration)).toBe(7);
+    await selector.selectOption('legacy');
+    await expect(review.getByRole('status')).toHaveText('This clip is too short to count as a song output.');
+    await expect(selector).toHaveValue('legacy');
+  });
+
   test('saved auditions resume and earlier takes can be auditioned', async ({ page }) => {
     test.setTimeout(30000);
     const audition = { id: 'pending', name: 'Hook.mp3', status: 'needs-listening-review', url: '/fixture/audition.wav', quality: { duration: 25 } };
