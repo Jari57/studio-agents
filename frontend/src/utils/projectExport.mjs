@@ -31,7 +31,7 @@ export async function collectProjectExport(media, baseName, fetcher = fetch) {
   const results = await Promise.all(requested.map(async ([role, url]) => {
     try {
       const blob = await readExportMedia(url, fetcher);
-      return { role, sourceUrl: url, name: `${baseName} - ${role}.${exportExtension(blob, url)}`, blob, status: 'exported' };
+      return { role, name: `${baseName} - ${role}.${exportExtension(blob, url)}`, blob, status: 'exported' };
     } catch (error) {
       return { role, status: 'failed', error: error.message };
     }

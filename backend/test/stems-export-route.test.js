@@ -52,6 +52,7 @@ test('actual ZIP route converts all stems with real FFmpeg and preserves source 
   assert.equal(res.code, 200, JSON.stringify(res.body)); assert.equal(res.headers['Content-Type'], 'application/zip');
   const files = entries(res.body); assert.equal(Object.keys(files).length, 5);
   const manifest = JSON.parse(files['manifest.json']); assert.equal(manifest.files.length, 3); assert.equal(manifest.bpm, null);
+  assert.doesNotMatch(JSON.stringify(manifest), /sourceUrl|data:audio/);
   assert.match(manifest.fidelity, /does not restore/); assert.match(manifest.timing, /not independently certified/);
   for (const [name, bytes] of Object.entries(files).filter(([name]) => name.endsWith('.wav'))) {
     assert.match(name, /Master Mix|Beat \(Instrumental\)|Vocals \(Separated\)/);

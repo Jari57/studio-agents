@@ -6198,13 +6198,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         outputs,
         settings: { language, style, model, bpm: projectBpm, duration, genre, voiceStyle, outputFormat, songStructure },
         agents: selectedAgents,
-        mediaUrls: {
-          masterMix: mediaUrls.mixedAudio || finalMixPreview?.mixedAudioUrl || null,
-          beat: mediaUrls.audio || null,
-          vocals: mediaUrls.vocals || mediaUrls.lyricsVocal || null,
-          coverArt: mediaUrls.image || null,
-          video: musicVideoUrl || mediaUrls.video || null
-        }
+        mediaFiles: Object.fromEntries(bundle.assets.map(({ role, name }) => [role, name]))
       };
       const metadataBlob = new Blob([JSON.stringify(metadata, null, 2)], { type: 'application/json' });
       assets.push({ name: `${baseName} - Project.json`, blob: metadataBlob });

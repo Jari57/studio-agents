@@ -5126,7 +5126,7 @@ ABSOLUTE RULES (violating any = failure):
             failureMessage = data.details || 'The media provider is temporarily unavailable. Your credits were not charged.';
           }
         }
-        setGenerationFailure({ agentId, message: failureMessage });
+        setGenerationFailure({ agentId, message: failureMessage, supportRequired: data.isSystemCreditIssue === true });
         toast.error(failureMessage, { id: toastId, duration: 8000 });
         // CRITICAL: Stop processing — do not try to build a result item from error data
         return;
@@ -5431,7 +5431,7 @@ ABSOLUTE RULES (violating any = failure):
       devWarn("Generation error", error);
       const failureMessage = error.message || 'Generation failed. Your credits were not charged; please try again.';
       generationTerminalError = failureMessage;
-      setGenerationFailure({ agentId, message: failureMessage });
+      setGenerationFailure({ agentId, message: failureMessage, supportRequired: error.providerAccountIssue === true });
       toast.error(failureMessage, { id: toastId, duration: 8000 });
       Analytics.errorOccurred('generation_failed', error.message);
     } finally {
@@ -7663,10 +7663,12 @@ ABSOLUTE RULES (violating any = failure):
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: '600', color: "var(--studio-ink)", marginBottom: '2px' }}>
-                          ?? Synced to: {backingTrack.title}
+                          Reference track: {backingTrack.title}
                         </div>
                         <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
-                          {selectedAgent?.id === 'video-creator' ? 'Video will match beat timing & BPM' : 'Vocals will sync to this beat'}
+                          {selectedAgent?.id === 'video-creator'
+                            ? 'Video uses the reference track for timing.'
+                            : 'Use the accompaniment returned with the vocal when mixing a new performance.'}
                           {backingTrack.bpm ? ` — ${backingTrack.bpm} BPM` : ''}
                         </div>
                       </div>
@@ -8647,9 +8649,15 @@ ABSOLUTE RULES (violating any = failure):
                         <div className="generation-state generation-state-error" role="alert">
                           <strong>{selectedAgent.name} could not finish.</strong>
                           <span>{generationFailure.message}</span>
-                          <button type="button" className="btn-pill glass" onClick={() => handleGenerate()}>
-                            Try again
-                          </button>
+                          {generationFailure.supportRequired ? (
+                            <button type="button" className="btn-pill glass" onClick={() => { setSelectedAgent(null); setActiveTab('support'); }}>
+                              Open support
+                            </button>
+                          ) : (
+                            <button type="button" className="btn-pill glass" onClick={() => handleGenerate()}>
+                              Try again
+                            </button>
+                          )}
                         </div>
                       )}
                       
@@ -8866,6 +8874,8 @@ ABSOLUTE RULES (violating any = failure):
                       key={agent.id}
                       className={`agent-sidebar-item ${agent.colorClass} ${isActive ? 'active' : ''} ${isLocked ? 'locked' : ''}`}
                       data-name={agent.name}
+                      aria-label={agent.name}
+                      aria-pressed={isActive}
                       onClick={() => {
                         if (isLocked) {
                           if (!isLoggedIn) {
@@ -8914,6 +8924,8 @@ ABSOLUTE RULES (violating any = failure):
                       key={agent.id}
                       className={`agent-sidebar-item ${agent.colorClass} ${isActive ? 'active' : ''} ${isLocked ? 'locked' : ''}`}
                       data-name={agent.name}
+                      aria-label={agent.name}
+                      aria-pressed={isActive}
                       onClick={() => {
                         if (isLocked) {
                           if (!isLoggedIn) {
@@ -8962,6 +8974,8 @@ ABSOLUTE RULES (violating any = failure):
                       key={agent.id}
                       className={`agent-sidebar-item ${agent.colorClass} ${isActive ? 'active' : ''} ${isLocked ? 'locked' : ''}`}
                       data-name={agent.name}
+                      aria-label={agent.name}
+                      aria-pressed={isActive}
                       onClick={() => {
                         if (isLocked) {
                           if (!isLoggedIn) {

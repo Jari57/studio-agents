@@ -101,8 +101,8 @@ test('shared transport makes one request and reports the provider failure withou
   let calls = 0;
   const request = vocalGenerationRequest({ prompt: 'Sing these words' });
   await assert.rejects(requestVocalGeneration('https://example.test', { request, headers: {}, fetchImpl: async () => {
-    calls++; return { ok: false, status: 503, json: async () => ({ details: 'Stem separation failed' }) };
-  } }), /Stem separation failed/);
+    calls++; return { ok: false, status: 503, json: async () => ({ details: 'Provider account needs attention', isSystemCreditIssue: true }) };
+  } }), { message: 'Provider account needs attention', providerAccountIssue: true });
   assert.equal(calls, 1);
   await assert.rejects(requestVocalGeneration('https://example.test', { request, headers: {}, fetchImpl: async () => ({
     ok: true, json: async () => ({ audioUrl: result.audioUrl, performanceType: 'spoken-vocal' }),

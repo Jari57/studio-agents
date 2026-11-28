@@ -8,12 +8,9 @@ const BACKEND_URL = process.env.BACKEND_URL!;
 
 test.describe('release smoke checks', () => {
   async function enterStudio(page: Page) {
-    await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(() => {
+    await page.addInitScript(() => {
       localStorage.setItem('studio_guest_mode', 'true');
       localStorage.removeItem('studio_user_id');
-      localStorage.setItem('studio_onboarding_v3', 'true');
-      localStorage.setItem('studio_onboarding_v4', 'true');
       localStorage.setItem('studio_tour_shown', '1');
       localStorage.setItem('cookie_consent', 'true');
       localStorage.removeItem('studio_cloned_elevenlabs_id');
@@ -21,6 +18,11 @@ test.describe('release smoke checks', () => {
     });
     await page.goto(`${FRONTEND_URL}/#/studio/agents`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.studio-shell')).toBeVisible();
+    await page.getByRole('button', { name: 'Skip onboarding' }).click({ timeout: 7000 });
+  }
+
+  function agentButton(page: Page, name: string) {
+    return page.locator('.agents-sidebar').getByRole('button', { name, exact: true });
   }
 
   test('the isolated frontend loads an application shell', async ({ page }) => {
@@ -178,113 +180,78 @@ test.describe('release smoke checks', () => {
   });
 
   test('agent prompt drafts remain isolated when the user switches agents', async ({ page }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
     await enterStudio(page);
 
-    await page.getByRole('button', { name: 'Music GPT', exact: true }).first().click({ force: true });
-    const guideButton = page.getByRole('button', { name: /Got it, let's go!/i });
-    await guideButton.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
-    if (await guideButton.isVisible().catch(() => false)) await guideButton.click({ force: true });
+    await agentButton(page, 'Music GPT').click();
 
     const musicPrompt = page.getByRole('textbox', { name: 'Prompt for Music GPT' });
     await musicPrompt.fill('Music-only draft that must not leak');
 
-    await page.getByRole('button', { name: 'Album Artist 2.0', exact: true }).first().click({ force: true });
-    await guideButton.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
-    if (await guideButton.isVisible().catch(() => false)) await guideButton.click({ force: true });
+    await agentButton(page, 'Album Artist 2.0').click();
 
     const artworkPrompt = page.getByRole('textbox', { name: 'Prompt for Album Artist 2.0' });
     await expect(artworkPrompt).toHaveValue('');
     await artworkPrompt.fill('Artwork-only draft that must stay separate');
 
-    await page.getByRole('button', { name: 'Music GPT', exact: true }).first().click({ force: true });
+    await agentButton(page, 'Music GPT').click();
     await expect(page.getByRole('textbox', { name: 'Prompt for Music GPT' })).toHaveValue('Music-only draft that must not leak');
+    await agentButton(page, 'Album Artist 2.0').click();
+    await expect(artworkPrompt).toHaveValue('Artwork-only draft that must stay separate');
   });
 
-  test('Vocal Lab exposes usable personal voice settings in the main agents workspace', async ({ page }) => {
-    await page.addInitScript(() => {
-      const originalFetch = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        const url = typeof input === 'string' ? input : input.url;
-        if (url.includes('/api/health')) {
-          return Promise.resolve(new Response(JSON.stringify({ status: 'healthy' }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }));
-        }
-        return originalFetch(input, init);
-      };
-    });
-    await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
-    await page.evaluate(() => localStorage.setItem('studio_user_plan', 'pro'));
-    await page.setViewportSize({ width: 1280, height: 900 });
+  test('Vocal Lab asks a guest to sign in before opening personal voice tools', async ({ page }) => {
     await enterStudio(page);
-
-    await page.locator('button.agent-sidebar-item[data-name="Vocal Lab"]').click({ force: true });
-    const guideButton = page.getByRole('button', { name: /Got it, let's go!/i });
-    await guideButton.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
-    if (await guideButton.isVisible().catch(() => false)) await guideButton.click({ force: true });
-
-    const settingsButton = page.getByRole('button', { name: 'Voice Settings', exact: true });
-    await settingsButton.click({ force: true });
-    await expect(settingsButton).toHaveAttribute('aria-expanded', 'true');
-
-    const settings = page.getByRole('dialog', { name: 'Personal voice and vocal settings' });
-    await expect(settings).toBeVisible();
-    await expect(settings).toContainText('Upload a clean 15-30s clip');
-    await expect(settings).toContainText('own the voice or have explicit permission');
-    await expect(settings.getByLabel('AI Voice Type')).toBeVisible();
-    await expect(settings.getByLabel('Language')).toBeVisible();
-    await expect(settings.getByLabel('Duration')).toBeVisible();
+    await agentButton(page, 'Vocal Lab').click();
+    await expect(page.getByText('Sign in to access your studio.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Voice Settings', exact: true })).not.toBeVisible();
   });
 
   test('a provider failure remains visible and offers a safe retry', async ({ page }) => {
-    // The local test backend intentionally has no provider credentials. Keep
-    // the shell available so this test exercises the mocked generation failure
-    // instead of being trapped behind the unrelated maintenance overlay.
-    await page.addInitScript(() => {
-      const originalFetch = window.fetch.bind(window);
-      window.fetch = (input, init) => {
-        const url = typeof input === 'string' ? input : input.url;
-        if (url.includes('/api/health')) {
-          return Promise.resolve(new Response(JSON.stringify({ status: 'healthy' }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }));
+    const brief = 'Professional 90 BPM boom-bap production brief.';
+    // Stub only the provider calls at the browser boundary. Windows WebKit can
+    // send cross-origin fetches to the local backend despite Playwright routes.
+    await page.addInitScript(brief => {
+      const realFetch = window.fetch.bind(window);
+      const beatPrompts: string[] = [];
+      Object.assign(window, { studioTestBeatPrompts: beatPrompts });
+      window.fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input.toString(), location.href);
+        if (url.pathname === '/api/health') return Response.json({ services: { capabilities: { audio: { status: 'configured' } } } });
+        if (url.pathname === '/api/generate') return Response.json({ output: brief });
+        if (url.pathname === '/api/generate-audio') {
+          beatPrompts.push(JSON.parse(String(init?.body)).prompt);
+          const needsSupport = beatPrompts.length > 2;
+          return Response.json({
+            error: needsSupport ? 'Provider account needs attention' : 'Provider temporarily unavailable',
+            details: needsSupport ? 'The provider account needs attention. Your studio credits were refunded.'
+              : 'The audio provider is temporarily unavailable. Your credits were not charged.',
+            isSystemCreditIssue: needsSupport,
+          }, { status: 503 });
         }
-        return originalFetch(input, init);
+        return realFetch(input, init);
       };
-    });
-    await page.route('**/api/generate', async (route) => {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ output: 'Professional 90 BPM boom-bap production brief.' }),
-      });
-    });
-    await page.route('**/api/generate-audio', async (route) => {
-      await route.fulfill({
-        status: 503,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          error: 'System Maintenance: Out of Credits',
-          details: 'The audio provider is unavailable. Your credits were not charged.',
-          isSystemCreditIssue: true,
-        }),
-      });
-    });
+    }, brief);
 
     await enterStudio(page);
-    await page.getByRole('button', { name: 'Music GPT', exact: true }).first().click({ force: true });
-    const guideButton = page.getByRole('button', { name: /Got it, let's go!/i });
-    await guideButton.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
-    if (await guideButton.isVisible().catch(() => false)) await guideButton.click({ force: true });
-    await page.getByRole('textbox', { name: 'Prompt for Music GPT' }).fill('Release smoke beat');
-    await page.getByRole('button', { name: 'Generate', exact: true }).click({ force: true });
+    await agentButton(page, 'Music GPT').click();
+    const prompt = page.getByRole('textbox', { name: 'Prompt for Music GPT' });
+    await prompt.fill('Release smoke beat');
+    await page.getByRole('button', { name: 'Generate', exact: true }).click();
 
-    const failure = page.getByRole('alert');
+    const failure = page.getByRole('alert').filter({ hasText: 'Music GPT could not finish.' });
     await expect(failure).toContainText('Your credits were not charged');
-    await expect(failure.getByRole('button', { name: 'Try again' })).toBeVisible();
+    const beatPrompts = () => page.evaluate(() => (window as Window & { studioTestBeatPrompts: string[] }).studioTestBeatPrompts);
+    expect(await beatPrompts()).toEqual([brief]);
+    await expect(prompt).toHaveValue('Release smoke beat');
+    await failure.getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(beatPrompts).toEqual([brief, brief]);
+    await expect(failure).toContainText('Your credits were not charged');
+    await failure.getByRole('button', { name: 'Try again' }).click();
+    await expect.poll(beatPrompts).toEqual([brief, brief, brief]);
+    await expect(failure).toContainText('The provider account needs attention');
+    await expect(failure.getByRole('button', { name: 'Try again' })).toHaveCount(0);
+    await failure.getByRole('button', { name: 'Open support' }).click();
+    await expect(page).toHaveURL(/#\/studio\/support$/);
   });
 
   test('personal voice requests stay explicit and consent-gated', async () => {
@@ -294,15 +261,14 @@ test.describe('release smoke checks', () => {
     const backendSource = readFileSync(resolve(process.cwd(), '../backend/server.js'), 'utf8');
 
     expect(studioSource).toContain("style: storedSpeakerUrl || storedCloneId ? 'cloned' : 'rapper'");
-    expect(studioSource).toContain('isPersonalVoice: personalVoiceSelected');
-    expect(studioSource).toContain("preferredProvider: personalVoiceSelected ? 'minimax-music' : null");
+    expect(studioSource).toContain('...selectedVoiceInputs({ personalVoiceSelected, elevenLabsVoiceId, voiceSampleUrl');
     expect(generationInputSource).toContain("preferredProvider: personalVoiceSelected ? 'minimax-music' : null");
     expect(studioSource).not.toContain("preferredProvider: personalVoiceSelected ? 'elevenlabs-clone' : null");
     expect(studioSource).toContain('sourceAssetIds: [uploadResult.assetId]');
     expect(studioSource).toContain("mode: 'strict'");
     expect(studioSource).toContain('disabled={!elevenLabsVoiceId}');
     expect(orchestratorSource).toContain("setVoiceSource('personal');");
-    expect(orchestratorSource).toContain('disabled={!clonedVoiceId}');
+    expect(orchestratorSource).toContain('value="cloned" disabled={!personalVoiceStatus.available}');
     expect(orchestratorSource).toContain('Voice sample saved. Choose Create My Voice to activate it before generation.');
     expect(orchestratorSource).not.toContain('Model set to "Cloned Voice"');
     expect(backendSource).toContain("const wantProvider = isPersonalVoice");
@@ -320,7 +286,7 @@ test.describe('release smoke checks', () => {
     const dashboardSource = readFileSync(resolve(process.cwd(), 'src/components/studio/DashboardView.jsx'), 'utf8');
     const backendSource = readFileSync(resolve(process.cwd(), '../backend/server.js'), 'utf8');
 
-    expect(landingSource).toContain("{ metric: 'Gross margin', value: 'Not measured'");
+    expect(landingSource).toContain('Gross margin must be calculated from real provider charges and billing records.');
     expect(landingSource).not.toContain("{ value: '94%', label: 'Gross Margin' }");
     expect(whitepaperSource).not.toMatch(/12M\+ lyrics|4\.8M patterns|2\.1M covers|340K videos|1\.8M tracks|890K reports|2\.3M posts|12K\+ collaborations|45K releases/);
     expect(vocalResourceSource).not.toMatch(/use forever|voice cloning in 60 seconds|broadcast-quality/i);
@@ -333,7 +299,7 @@ test.describe('release smoke checks', () => {
     expect(dashboardSource).not.toContain("typeof window !== 'undefined' && window.Capacitor ?");
     expect(studioSource).toContain("'Authorization': `Bearer ${token}`");
     expect(studioSource).toContain('auth.currentUser.getIdToken();');
-    expect(studioSource).toContain('if (response.status === 401 && auth?.currentUser)');
+    expect(studioSource).toContain('if (response.status === 401 && stillSameUser())');
     expect(studioSource).toContain('auth.currentUser.getIdToken(true);');
     expect(studioSource).toContain('agentPromptDrafts[targetAgentSnapshot.id]');
     expect(studioSource).not.toContain("querySelectorAll('.studio-textarea')");
@@ -353,7 +319,7 @@ test.describe('release smoke checks', () => {
     expect(studioSource).toContain('(isAudioAgent || isSpeechAgent || isMasterAgent)');
     expect(studioSource).toContain('metadata: { projectId: targetProjectSnapshot?.id || null, featureType, agentId }');
     expect(studioSource).toContain('finalBody = { ...finalBody, agentId: finalBody.agentId || agentId }');
-    expect(studioSource).toContain('requestedDuration > 30');
+    expect(studioSource).toContain('finalBody = beatGenerationRequest({');
   });
 
   test('account deletion uses the fail-closed App Store route', async () => {

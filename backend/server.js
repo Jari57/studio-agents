@@ -9302,7 +9302,7 @@ app.post('/api/export-stems-zip', verifyFirebaseToken, requireAuth, generationLi
         try { fs.unlinkSync(inPath); } catch {}
 
         zipFiles.push({ name: outName, data: fs.readFileSync(outPath) });
-        manifest.files.push({ name: outName, role: stem.label, sourceUrl: stem.url, status: 'exported' });
+        manifest.files.push({ name: outName, role: stem.label, status: 'exported' });
         logger.info(`✅ Stem converted: ${stem.label}`);
       } catch (stemErr) {
         logger.warn(`Stem conversion failed: ${stem.label}`, { error: stemErr.message });

@@ -17,10 +17,11 @@ test('individual download uses the actual MIME extension and never opens a subst
 });
 
 test('export preserves actual formats and includes an honest per-file manifest', async () => {
-  const exported = await collectProjectExport({ Beat: 'https://example.com/wrong.mp3', Master: 'https://example.com/master' }, 'Song', async url =>
-    new Response(new Blob(['audio fixture'], { type: url.endsWith('mp3') ? 'audio/wav' : 'audio/mpeg' })));
+  const exported = await collectProjectExport({ Beat: 'https://example.com/wrong.mp3?token=private', Master: 'https://example.com/master' }, 'Song', async url =>
+    new Response(new Blob(['audio fixture'], { type: new URL(url).pathname.endsWith('mp3') ? 'audio/wav' : 'audio/mpeg' })));
   assert.deepEqual(exported.assets.map(a => a.name), ['Song - Beat.wav', 'Song - Master.mp3']);
   assert.ok(exported.manifest.files.every(f => f.bytes > 0 && f.status === 'exported'));
+  assert.doesNotMatch(JSON.stringify(exported.manifest), /https:\/\/|token=|sourceUrl/);
   assert.match(exported.manifest.fidelity, /not lossless/); assert.match(exported.manifest.timing, /must be auditioned/);
   assert.equal(exportExtension(new Blob(['x'], { type: 'application/octet-stream' }), 'https://example.com/file.flac?token=x'), 'flac');
 });

@@ -69,7 +69,11 @@ export async function requestVocalGeneration(backendUrl, { request, headers, sig
   });
   onResponse?.(response);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.details || data.error || `Vocal generation failed (${response.status}).`);
+  if (!response.ok) {
+    const error = new Error(data.details || data.error || `Vocal generation failed (${response.status}).`);
+    error.providerAccountIssue = data.isSystemCreditIssue === true;
+    throw error;
+  }
   const result = normalizeVocalResult(data);
   if (request.outputFormat === 'music' && result.performanceType === 'spoken-vocal') {
     throw new Error('The provider returned speech instead of a musical vocal.');
