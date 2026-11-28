@@ -1,39 +1,23 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { visualizer } from 'rollup-plugin-visualizer'
-import viteCompression from 'vite-plugin-compression'
 import { PurgeCSS } from 'purgecss'
-import { execSync } from 'child_process'
-import { readFileSync, writeFileSync } from 'fs'
-import { resolve } from 'path'
+import { createHash } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
-// Derive a stable build ID from the git short SHA, falling back to a timestamp
-function getBuildVersion() {
-  try {
-    const sha = execSync('git rev-parse --short HEAD', { stdio: ['pipe', 'pipe', 'ignore'] })
-      .toString()
-      .trim();
-    return `studio-agents-${sha}`;
-  } catch (_) {
-    return `studio-agents-${Date.now()}`;
-  }
-}
-
-// Vite plugin: rewrites __BUILD_VERSION__ in the copied dist/sw.js after build
 function swVersionPlugin() {
   return {
     name: 'sw-version',
     apply: 'build',
-    closeBundle() {
-      const swPath = resolve(__dirname, 'dist', 'sw.js');
-      try {
-        const version = getBuildVersion();
-        const content = readFileSync(swPath, 'utf8');
-        writeFileSync(swPath, content.replace(/__BUILD_VERSION__/g, version), 'utf8');
-        console.log(`  [sw-version] Cache version set to: ${version}`);
-      } catch (err) {
-        console.warn(`  [sw-version] Could not patch dist/sw.js: ${err.message}`);
-      }
+    writeBundle({ dir }, bundle) {
+      const swPath = join(dir, 'sw.js');
+      const content = readFileSync(swPath, 'utf8');
+      const entry = readFileSync(join(dir, 'index.html'));
+      if (!content.includes('__BUILD_VERSION__')) this.error('Service worker is missing its cache version placeholder');
+      const assetNames = Object.keys(bundle).sort().join('\n');
+      const version = createHash('sha256').update(content).update(entry).update(assetNames).digest('hex').slice(0, 16);
+      writeFileSync(swPath, content.replaceAll('__BUILD_VERSION__', `studio-agents-${version}`), 'utf8');
     }
   };
 }
@@ -93,25 +77,13 @@ export default defineConfig({
   plugins: [
     react(),
     swVersionPlugin(),
-    visualizer({
+    process.env.STUDIO_ANALYZE === 'true' && visualizer({
       filename: 'bundle-stats.html',
       open: false,
       gzipSize: true,
       brotliSize: true
     }),
-    purgeCSSPlugin(),
-    viteCompression({
-      algorithm: 'gzip',
-      ext: '.gz',
-      threshold: 10240,
-      deleteOriginFile: false
-    }),
-    viteCompression({
-      algorithm: 'brotliCompress',
-      ext: '.br',
-      threshold: 10240,
-      deleteOriginFile: false
-    })
+    purgeCSSPlugin()
   ],
   cacheDir: '.vite/cache',
   build: {

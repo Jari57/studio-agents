@@ -38,7 +38,7 @@
 // ║  ~3980  Investor Showcase Feature                                        ║
 // ║  ~4353  Video Frame Extraction                                           ║
 // ║  ~4458  Image Generation (Flux 1.1 Pro → Nano Banana → Imagen)           ║
-// ║  ~4697  Vocal Generation (Suno → Bark → ElevenLabs → Gemini)             ║
+// ║  ~4697  Musical vocals and speech                                     ║
 // ║  ~5875  Audio/Beat Generation (Gemini → MusicGen)                        ║
 // ║  ~6254  Audio Mixing (vocal + beat mixing & mastering)                   ║
 // ║  ~6380  Final Mix Endpoint                                               ║
@@ -90,7 +90,7 @@ const {
   runWithProviderRetry,
 } = require('./services/providerReliability');
 const { projectRevision, canonicalProjectSnapshot, nextProjectTimestampMs } = require('./services/projectRevision');
-const { generateMusicalVocal, separateSongStems, separateVocal } = require('./services/musicalVocalService');
+const { generateMusicalVocal, generateShortVoiceSong, shortVoiceModelFor, verifyShortVoiceModel, separateSongStems, separateVocal } = require('./services/musicalVocalService');
 const { ownedAudioAsset, readOwnedAudio, approvedSingingReference, personalLyricsError } = require('./services/voiceReferences');
 const { mountSingingReferenceRoutes } = require('./services/singingReferenceRoutes');
 const { analyzeSongReferences } = require('./services/songReferenceAnalysis');
@@ -100,6 +100,7 @@ const { getVideoMetadata } = require('./services/videoCompositionService');
 const { generateSyncedMusicVideo } = require('./services/videoGenerationOrchestrator');
 const {
   mixAudioFromUrls,
+  renderShortVoiceSong,
   getMixPreset,
   downloadAudio
 } = require('./services/audioMixingService');
@@ -749,7 +750,7 @@ async function fetchWithRetry(url, options = {}, { timeoutMs = 30000, maxRetries
   throw lastError;
 }
 
-async function runReplicateWithRateLimitRetry(_replicate, model, options, operationName) {
+async function runReplicateWithRateLimitRetry(model, input, operationName) {
   // __studioReplicateBoundedPrediction
   // The SDK's replicate.run() can wait indefinitely and previously let one beat
   // request cascade through several multi-minute fallbacks. Use the prediction
@@ -785,8 +786,8 @@ async function runReplicateWithRateLimitRetry(_replicate, model, options, operat
         ? 'https://api.replicate.com/v1/predictions'
         : 'https://api.replicate.com/v1/models/' + modelName + '/predictions';
       const createBody = version
-        ? { version, input: options?.input || {} }
-        : { input: options?.input || {} };
+        ? { version, input }
+        : { input };
 
       const createResponse = await fetchWithTimeout(createUrl, {
         method: 'POST',
@@ -1168,32 +1169,6 @@ if (fs.existsSync(dashboardPath)) {
 
 // Only serve static files in production (Railway)
 if (!isDevelopment && fs.existsSync(staticDir)) {
-  // Serve pre-compressed files (brotli/gzip) when available
-  app.use('/assets', (req, res, next) => {
-    const acceptEncoding = req.headers['accept-encoding'] || '';
-    const filePath = path.join(staticDir, 'assets', req.path);
-    
-    // Try brotli first (better compression)
-    if (acceptEncoding.includes('br') && fs.existsSync(filePath + '.br')) {
-      res.setHeader('Content-Encoding', 'br');
-      res.setHeader('Vary', 'Accept-Encoding');
-      if (req.path.endsWith('.js')) res.setHeader('Content-Type', 'application/javascript');
-      if (req.path.endsWith('.css')) res.setHeader('Content-Type', 'text/css');
-      return res.sendFile(filePath + '.br');
-    }
-    
-    // Fall back to gzip
-    if (acceptEncoding.includes('gzip') && fs.existsSync(filePath + '.gz')) {
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
-      if (req.path.endsWith('.js')) res.setHeader('Content-Type', 'application/javascript');
-      if (req.path.endsWith('.css')) res.setHeader('Content-Type', 'text/css');
-      return res.sendFile(filePath + '.gz');
-    }
-    
-    next();
-  });
-  
   app.use(express.static(staticDir));
 
   // Keep legal and account-deletion URLs stable for app-store listings and
@@ -1507,7 +1482,6 @@ app.get('/api/health', (req, res) => {
   const hasFal = !!(process.env.FAL_API_KEY || process.env.FAL_KEY);
   const hasStability = !!process.env.STABILITY_API_KEY;
   const hasElevenLabs = !!process.env.ELEVENLABS_API_KEY;
-  const hasSuno = !!process.env.SUNO_API_KEY;
   const hasUberduck = !!(process.env.UBERDUCK_API_KEY && process.env.UBERDUCK_API_SECRET);
   const hasSoundCloud = !!(process.env.SOUNDCLOUD_ACCESS_TOKEN && process.env.SOUNDCLOUD_CLIENT_ID);
   res.status(isHealthy ? 200 : 503).json({
@@ -1532,8 +1506,8 @@ app.get('/api/health', (req, res) => {
       // provider request, so do not report those capabilities as "ready" here.
       capabilities: {
         beats: {
-          status: (hasStability || hasReplicate || hasFal) ? 'configured-unverified' : 'missing-provider',
-          configuredProviders: [hasStability && 'stability', hasReplicate && 'replicate', hasFal && 'fal'].filter(Boolean),
+          status: hasStability ? 'configured-unverified' : 'missing-provider',
+          configuredProviders: hasStability ? ['stability'] : [],
           access: 'unknown'
         },
         albumArt: {
@@ -1542,8 +1516,8 @@ app.get('/api/health', (req, res) => {
           access: 'unknown'
         },
         vocals: {
-          status: (hasSuno || hasReplicate) ? 'configured-unverified' : 'missing-singing-provider',
-          configuredSingingProviders: [hasSuno && 'suno', hasReplicate && 'replicate-minimax'].filter(Boolean),
+          status: hasReplicate ? 'configured-unverified' : 'missing-singing-provider',
+          configuredSingingProviders: hasReplicate ? ['replicate-minimax'] : [],
           configuredSpeechProviders: [hasElevenLabs && 'elevenlabs', hasUberduck && 'uberduck'].filter(Boolean),
           access: 'unknown'
         },
@@ -1957,11 +1931,11 @@ app.get('/api/v2/voices', verifyFirebaseToken, requireAuth, async (req, res) => 
 mountSingingReferenceRoutes(app, {
   auth: verifyFirebaseToken, requireAuth, limiter: generationLimiter,
   getDb: getFirestoreDb, getBucket: getStorageBucket, upload: uploadToStorage,
+  shortVoiceEnabled: uid => Boolean(shortVoiceModelFor(uid)),
   isolate: async (url) => {
     const key = process.env.REPLICATE_API_KEY || process.env.REPLICATE_API_TOKEN;
     if (!key) throw Object.assign(new Error('Vocal separation is unavailable. Use an isolated singing recording or retry later'), { status: 503 });
-    const client = new Replicate({ auth: key });
-    return separateVocal(url, (model, input, operation) => runReplicateWithRateLimitRetry(client, model, { input }, operation));
+    return separateVocal(url, runReplicateWithRateLimitRetry);
   },
   readProviderAudio: async (url) => {
     const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'studio-reference-'));
@@ -4438,8 +4412,7 @@ app.post('/api/generate', verifyFirebaseToken, requireAuthOrFreeLimit, checkCred
     if (!promptSafety.safe) {
       logger.warn('🚫 Prompt injection attempt blocked', { 
         ip: req.ip, 
-        reason: promptSafety.reason,
-        promptPrefix: sanitizedPrompt.slice(0, 50)
+        reason: promptSafety.reason
       });
       return res.status(400).json({ error: 'Invalid prompt: contains restricted content' });
     }
@@ -5000,7 +4973,7 @@ app.post('/api/generate-image', verifyFirebaseToken, requireAuthOrFreeLimit, che
     // Try Gemini native image generation (fallback after Replicate/Flux)
     {
       try {
-        logger.info('Generating image with Nano Banana', { prompt: prompt.substring(0, 50) });
+        logger.info('Generating image with Nano Banana', { promptLength: prompt.length });
         
         const nanoBananaModel = genAI.getGenerativeModel({ 
           model: getConfiguredGenerativeModel(),
@@ -5064,7 +5037,7 @@ app.post('/api/generate-image', verifyFirebaseToken, requireAuthOrFreeLimit, che
     }
 
     // Fallback to Imagen 4.0
-    logger.info('Generating image with Imagen 4.0', { prompt: prompt.substring(0, 50) });
+    logger.info('Generating image with Imagen 4.0', { promptLength: prompt.length });
 
     const url = `https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict?key=${apiKey}`;
     
@@ -5139,9 +5112,7 @@ app.post('/api/generate-image', verifyFirebaseToken, requireAuthOrFreeLimit, che
 // ═══════════════════════════════════════════════════════════════════
 // PROFESSIONAL VOCAL GENERATION (Real AI Rappers & Singers)
 // ═══════════════════════════════════════════════════════════════════
-// PRIORITY 1: Suno AI via Replicate (REAL music with vocals - rap, singing)
-// PRIORITY 2: ACE Studio / RVC models for voice cloning
-// PRIORITY 3: Bark for expressive spoken word with emotion
+// MiniMax generates musical performances. Speech follows its own provider path.
 // ═══════════════════════════════════════════════════════════════════
 // Vocal/speech generation charges 2 credits
 app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoice, requireAuthOrFreeLimit, checkCreditsFor('vocal'), generationLimiter, async (req, res) => {
@@ -5299,7 +5270,7 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
       return res.status(400).json({ error: 'Lyrics are invalid or contain a refusal message. Please re-generate lyrics first.' });
     }
 
-    logger.info('🎤 Lyrics cleaned', { original: prompt.length, cleaned: cleanedPrompt.length, sample: cleanedPrompt.substring(0, 80) });
+    logger.info('🎤 Lyrics cleaned', { original: prompt.length, cleaned: cleanedPrompt.length });
     
     // SSE pipeline progress (if client provided session ID)
     const pipelineSession = req.headers['x-pipeline-session'];
@@ -5337,6 +5308,7 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
     let provider = null;
     let coherentInstrumentalUrl = null;
     let coherentSongUrl = null;
+    let actualDuration = null;
     let persistedCloneId = null; // Tracks the ElevenLabs voice_id for cloned voices (cached or newly created)
     let resolvedElevenLabsVoiceId = null; // Tracks the resolved voice ID for consistency across re-generations
     let systemCreditIssue = false;
@@ -5351,6 +5323,12 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
     // may alter cost or fidelity, but it must never downgrade a musical request
     // into ElevenLabs/Bark/Gemini speech.
     const strictMusicalQuality = requiresMusicalPerformance;
+    const shortVoiceSong = preparedPersonalVoice?.sourceKind === 'short-voice';
+    const conversionModel = shortVoiceSong ? shortVoiceModelFor(req.user?.uid) : null;
+    if (shortVoiceSong && !conversionModel) {
+      await refundCredits(req, 'short voice converter unavailable');
+      return res.status(503).json({ error: 'My Voice songs are temporarily unavailable. Your recording is still saved. StudioAgents credits were refunded.', code: 'VOCAL_PROVIDER_UNAVAILABLE' });
+    }
     let isolatedMusicalVocal = false;
     const performanceId = crypto.randomUUID();
     let refSongAnalysis = null;
@@ -5359,7 +5337,7 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
       return res.status(503).json({ error: 'Musical vocal generation unavailable',
         code: 'VOCAL_PROVIDER_UNAVAILABLE', details: 'The singing provider is not configured. No substitute was created. Your StudioAgents credits were refunded.' });
     }
-    const lyricsError = strictMusicalQuality && (isPersonalVoice ? personalLyricsError(cleanedPrompt)
+    const lyricsError = strictMusicalQuality && (isPersonalVoice && !shortVoiceSong ? personalLyricsError(cleanedPrompt)
       : !cleanedPrompt.trim() || cleanedPrompt.length > 3500 ? 'Musical vocals require 1–3500 characters of lyrics. Shorten the lyrics and retry.' : null);
     if (lyricsError) {
       await refundCredits(req, 'song lyrics outside provider limits');
@@ -5370,6 +5348,14 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
       await refundCredits(req, 'invalid song references');
       return res.status(400).json({ error: 'Choose up to three private song references' });
     }
+    if (shortVoiceSong) {
+      try {
+        await verifyShortVoiceModel(conversionModel, replicateKey, (url, options) => fetchWithTimeout(url, options, 8000));
+      } catch {
+        await refundCredits(req, 'short voice converter inaccessible');
+        return res.status(503).json({ error: 'My Voice songs are temporarily unavailable. Your recording is still saved. StudioAgents credits were refunded.', code: 'VOCAL_PROVIDER_UNAVAILABLE' });
+      }
+    }
     if (references.length) {
       try {
         refSongAnalysis = await analyzeSongReferences({ references, db: getFirestoreDb(), bucket: getStorageBucket(), uid: req.user?.uid, apiKey: process.env.GEMINI_API_KEY });
@@ -5379,26 +5365,32 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
       }
     }
 
-    // A musical performance plus stem extraction, never speech disguised as
-    // singing or a full instrumental song labeled as a dry vocal. Do not use
-    // this route for personal identities: their consent/identity path is separate.
-    if (strictMusicalQuality && !isPersonalVoice && replicateKey) {
+    // Guide, isolated vocal and accompaniment come from the same performance.
+    if (strictMusicalQuality && (!isPersonalVoice || shortVoiceSong) && replicateKey) {
       try {
-        const client = new Replicate({ auth: replicateKey });
-        const generated = await generateMusicalVocal({
+        const settings = {
           lyrics: cleanedPrompt, style, genre, language, rapStyle, duration,
           bpm: req.body.bpm, musicalDirection: [musicalDirection, refSongAnalysis ? `Reference qualities (secondary to the artist brief): ${Object.values(refSongAnalysis).join('. ')}` : ''].filter(Boolean).join('. '), mood, songStructure,
-        }, (model, input, operation) => runReplicateWithRateLimitRetry(client, model, { input }, operation),
-        stage => emit('vocals', stage));
+        };
+        const progress = stage => emit('vocals', stage);
+        const generated = shortVoiceSong
+          ? await generateShortVoiceSong(settings, { model: conversionModel, voiceSample: preparedPersonalVoice.url, run: runReplicateWithRateLimitRetry, render: renderShortVoiceSong, emit: progress })
+          : await generateMusicalVocal(settings, runReplicateWithRateLimitRetry, progress);
         audioUrl = generated.audioUrl;
         coherentInstrumentalUrl = generated.instrumentalUrl;
         coherentSongUrl = generated.songUrl;
         provider = generated.provider;
+        actualDuration = generated.duration ?? null;
         isolatedMusicalVocal = true;
       } catch (vocalError) {
-        const failureStage = ['performance', 'separation'].includes(vocalError.stage) ? vocalError.stage : 'download';
+        const failureStage = ['performance', 'separation', 'voice-conversion'].includes(vocalError.stage) ? vocalError.stage : 'download';
         logger.warn('Musical vocal generation failed', { stage: failureStage, code: vocalError.code || null, status: vocalError.status || null });
         await refundCredits(req, 'musical performance or stem extraction failed');
+        if (shortVoiceSong && failureStage === 'voice-conversion') return res.status(503).json({
+          error: 'The song could not finish in your voice. Your recording is saved and StudioAgents credits were refunded.',
+          failureStage, code: 'VOCAL_PROVIDER_FAILED',
+          isSystemCreditIssue: [401, 402, 403, 404].includes(vocalError.status),
+        });
         return res.status(vocalError.status === 422 ? 422 : 503).json({
           error: 'Musical vocal generation unavailable',
           details: vocalError.status === 422 ? vocalError.message : [401, 402, 403].includes(vocalError.status) ? 'The musical provider needs account, billing, or model-access attention. No substitute was saved. Your StudioAgents credits were refunded.' : failureStage === 'separation' ? 'The musical performance was generated, but isolating its vocal did not finish. No full-song substitute was saved. Your StudioAgents credits were refunded.' : failureStage === 'download' ? 'The vocal was generated, but its audio could not be retrieved. No substitute was saved. Your StudioAgents credits were refunded.' : 'The musical performance did not finish. No speech substitute was saved. Your StudioAgents credits were refunded.',
@@ -5456,14 +5448,14 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
     // it as a clone source could make an artist reference sound like a consented
     // personal voice sample. Keep the two paths deliberately separate.
     const cloneVoiceSampleUrl = preparedPersonalVoice?.url || null;
-    const canMinimaxClone = replicateKey
+    const canMinimaxClone = !shortVoiceSong && replicateKey
       && isPersonalVoice
       && cloneVoiceSampleUrl
       && !/^data:/.test(cloneVoiceSampleUrl); // Replicate needs a fetchable URL, not a data URI
     const hasFetchableConditioning = [backingTrackUrl, referenceSongUrl].some(value => {
       try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; } catch { return false; }
     });
-    if (strictMusicalQuality && isPersonalVoice && !hasFetchableConditioning) {
+    if (strictMusicalQuality && isPersonalVoice && !shortVoiceSong && !hasFetchableConditioning) {
       await refundCredits(req, 'personal singing requires an instrumental or reference song');
       return res.status(422).json({
         error: 'Choose or generate a beat first',
@@ -5473,7 +5465,7 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
     }
     if (!audioUrl && canMinimaxClone && (!wantProvider || wantProvider === 'minimax-music')) {
       try {
-        logger.info('🎤🎵 MiniMax Music — singing lyrics in cloned voice (zero-shot, no TTS)', { sample: cloneVoiceSampleUrl.substring(0, 60) });
+        logger.info('🎤🎵 MiniMax Music — singing lyrics in cloned voice (zero-shot, no TTS)');
         emit('vocals', 'minimax-starting');
 
         // Use the approved excerpt verbatim. Never repeat or truncate lyrics to meet a duration target.
@@ -5728,7 +5720,7 @@ Do NOT include any other text.`
                 });
                 if (verifyResp.ok) {
                   persistedCloneId = candidateId;
-                  logger.info('🎤 Reusing cached ElevenLabs clone (verified)', { voiceId: persistedCloneId, speakerUrl: speakerUrl.substring(0, 60) });
+                  logger.info('🎤 Reusing cached ElevenLabs clone (verified)');
                 } else {
                   logger.warn('🗑️ Cached clone voice no longer exists on ElevenLabs, will re-clone', { voiceId: candidateId });
                   // Clean up stale Firestore entry
@@ -5818,7 +5810,7 @@ Do NOT include any other text.`
       if (elevenLabsKey && speakerUrl && !audioUrl) {
         // ── SLOW PATH: Create new ElevenLabs IVC clone + persist it ──
         try {
-          logger.info('🎤 ElevenLabs Instant Voice Clone — uploading voice sample', { speaker: speakerUrl.substring(0, 60) });
+          logger.info('🎤 ElevenLabs Instant Voice Clone — uploading voice sample');
 
           // Download the voice sample as a buffer
           const sampleResp = await fetch(speakerUrl);
@@ -6472,13 +6464,11 @@ Do NOT include any other text.`
 
     // Legacy musical providers return full songs too. Extract the vocal before
     // exposing it to any mixer; a failed separator must not double the backing.
-    if (audioUrl && ['suno', 'minimax-music-clone'].includes(provider)) {
+    if (audioUrl && provider === 'minimax-music-clone') {
       try {
         if (!replicateKey) throw new Error('Vocal stem extraction is not configured');
-        const client = new Replicate({ auth: replicateKey });
         const musicalPerformanceUrl = audioUrl;
-        const stems = await separateSongStems(musicalPerformanceUrl,
-          (model, input, operation) => runReplicateWithRateLimitRetry(client, model, { input }, operation),
+        const stems = await separateSongStems(musicalPerformanceUrl, runReplicateWithRateLimitRetry,
           stage => emit('vocals', stage));
         audioUrl = stems.vocalUrl;
         // A conditioning beat is not the accompaniment the model actually sang
@@ -6704,8 +6694,8 @@ Do NOT include any other text.`
               }
             }
 
-            const fileName = `vocal_${style}_${Date.now()}.mp3`;
-            const result = await uploadToStorage(audioUrl, req.user.uid, fileName, 'audio/mpeg');
+            const fileName = `vocal_${style}_${Date.now()}.${shortVoiceSong ? 'wav' : 'mp3'}`;
+            const result = await uploadToStorage(audioUrl, req.user.uid, fileName, shortVoiceSong ? 'audio/wav' : 'audio/mpeg');
             permanentUrl = result.url;
             storagePath = result.path;
 
@@ -6780,7 +6770,7 @@ Do NOT include any other text.`
         instrumentalUrl: permanentInstrumentalUrl || coherentInstrumentalUrl || null,
         mixedAudioUrl: permanentSongUrl || coherentSongUrl || null,
         temporaryUrl: permanentUrl ? audioUrl : null,
-        mimeType: audioUrl.startsWith('data:audio/wav') ? 'audio/wav' : 'audio/mpeg',
+        mimeType: shortVoiceSong || audioUrl.startsWith('data:audio/wav') ? 'audio/wav' : 'audio/mpeg',
         provider,
         resolvedVoiceId: resolvedElevenLabsVoiceId || null,
         clonedVoiceId: persistedCloneId || null,
@@ -6792,7 +6782,7 @@ Do NOT include any other text.`
         performanceId: coherentSongUrl ? performanceId : null,
         personalReferenceId: preparedPersonalVoice?.id || null,
         requiresHumanReview: true,
-        actualDuration: null,
+        actualDuration,
         requestedDuration: duration,
         durationNote: coherentSongUrl ? 'The vocal, instrumental, and master come from one musical performance, so tempo, key, harmony, phrasing, and arrangement stay together.' : isolatedMusicalVocal ? 'Extracted musical vocal stem. Review separation artifacts before release.' : null,
         qualityTier: isReleaseCandidate ? 'release-candidate' : 'studio-draft',
@@ -6826,8 +6816,7 @@ Do NOT include any other text.`
 
 // ═══════════════════════════════════════════════════════════════════
 // MUSIC/BEAT GENERATION ROUTE (Professional Quality Audio)
-// Priority: 1. Stability AI Stable Audio 2.5 (44.1kHz stereo, up to 3min)
-//          2. Replicate MusicGen (fallback)
+// Stability AI Stable Audio 2.5 (44.1 kHz stereo, up to 3 minutes)
 // ═══════════════════════════════════════════════════════════════════
 // Beat/music generation charges 5 credits (or 10 for extended duration)
 app.post('/api/generate-audio', verifyFirebaseToken, requireAuthOrFreeLimit, checkCreditsFor('beat'), generationLimiter, async (req, res) => {
@@ -8093,18 +8082,6 @@ app.post('/api/generate-video', verifyFirebaseToken, requireAuth, checkCreditsFo
     if (referenceImage) {
       enhancedPrompt = `100% CLONE ALIGNMENT — The person in this video MUST be an EXACT visual clone of the reference image. Same face, same skin tone, same hairstyle, same body type, same clothing style, same colors, same aesthetic identity. Do NOT alter, reinterpret, or stylize the person's appearance in ANY way. The artist must be visually indistinguishable from their reference photo. Maintain this identity consistently in every single frame. ${enhancedPrompt}`;
       logger.info('🧬 Video DNA 100% clone alignment mode activated', { hasReference: true });
-    }
-
-    // FAST-FAIL/MOCK for test prompts — only in development
-    if (process.env.NODE_ENV !== 'production' && (prompt.toLowerCase().includes('test video') || prompt.toLowerCase() === 'test')) {
-      logger.info('Handling test video prompt with mock response (dev only)');
-      return res.json({
-        output: 'https://storage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4',
-        mimeType: 'video/mp4',
-        type: 'video',
-        source: 'mock-test',
-        message: 'Mock video returned for test prompt (dev only)'
-      });
     }
 
     logger.info('Starting video generation', { 

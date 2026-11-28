@@ -22,6 +22,27 @@ const deployed = fs.readFileSync(path.join(fixture, 'backend/server.js'), 'utf8'
 const start = deployed.indexOf("app.post('/api/generate-audio'");
 const end = deployed.indexOf("app.post('/api/mix-audio'", start);
 
+test('health advertises only the configured beat and singing routes', () => {
+  const healthStart = deployed.indexOf("app.get('/api/health',");
+  const healthEnd = deployed.indexOf('\n});', healthStart) + '\n});'.length;
+  const check = env => {
+    let result;
+    vm.runInNewContext(deployed.slice(healthStart, healthEnd), {
+      app: { get: (_route, handler) => handler({}, { status() { return this; }, json(value) { result = value; } }) },
+      process: { env }, apiKey: null, genAI: null, firebaseInitialized: false,
+      getStabilityAudioSettings: () => ({ model: 'stable-audio-2.5' }),
+    });
+    return result.services.capabilities;
+  };
+
+  const unrelated = check({ FAL_KEY: 'test-only', SUNO_API_KEY: 'test-only' });
+  assert.equal(unrelated.beats.status, 'missing-provider');
+  assert.equal(unrelated.vocals.status, 'missing-singing-provider');
+  const current = check({ STABILITY_API_KEY: 'test-only', REPLICATE_API_TOKEN: 'test-only' });
+  assert.deepEqual([...current.beats.configuredProviders], ['stability']);
+  assert.deepEqual([...current.vocals.configuredSingingProviders], ['replicate-minimax']);
+});
+
 async function generate(body, { env, balance = { ok: true, status: 200, credits: 500 }, stability } = {}) {
   let handler;
   let result;
@@ -56,7 +77,7 @@ async function generate(body, { env, balance = { ok: true, status: 200, credits:
         arrayBuffer: async () => Buffer.alloc(5000, 7)
       };
     },
-    runReplicateWithRateLimitRetry: async (_client, model) => {
+    runReplicateWithRateLimitRetry: async model => {
       models.push(model);
       return 'https://example.test/test-fixture.mp3';
     },
@@ -195,7 +216,7 @@ function providerHarness(status = 'succeeded', configuredTimeout) {
 for (const [operation, seconds] of [['MiniMax vocal generation', '300s'], ['MiniMax beat generation', '150s'], ['Musical vocal stem separation', '180s']]) {
   test(`deployed ${operation} has an explicit ${seconds} total budget`, async () => {
     const { calls, run } = providerHarness();
-    await run(null, 'owner/model', { input: {} }, operation);
+    await run('owner/model', {}, operation);
     assert.equal(calls[0].options.headers['Cancel-After'], seconds);
     assert.equal(calls.length, 1);
   });
@@ -203,12 +224,12 @@ for (const [operation, seconds] of [['MiniMax vocal generation', '300s'], ['Mini
 
 test('an explicitly configured smaller provider budget remains respected', async () => {
   const { calls, run } = providerHarness('succeeded', '60000');
-  await run(null, 'owner/model', { input: {} }, 'Musical vocal stem separation');
+  await run('owner/model', {}, 'Musical vocal stem separation');
   assert.equal(calls[0].options.headers['Cancel-After'], '60s');
 });
 
 test('aborted provider prediction is terminal without polling or duplicate creation', async () => {
   const { calls, run } = providerHarness('aborted');
-  await assert.rejects(run(null, 'owner/model', { input: {} }, 'Musical vocal stem separation'), { code: 'PROVIDER_TIMEOUT' });
+  await assert.rejects(run('owner/model', {}, 'Musical vocal stem separation'), { code: 'PROVIDER_TIMEOUT' });
   assert.equal(calls.length, 1);
 });

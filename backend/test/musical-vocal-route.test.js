@@ -5,7 +5,10 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { requestsPersonalVoice } = require('../services/voiceRequestPolicy');
 const { approvedSingingReference, personalLyricsError } = require('../services/voiceReferences');
-const { generateMusicalVocal, separateSongStems, separateVocal, SONG_MODEL } = require('../services/musicalVocalService');
+const { generateMusicalVocal, generateShortVoiceSong, shortVoiceModelFor, verifyShortVoiceModel, separateSongStems, separateVocal, SONG_MODEL, STEM_MODEL } = require('../services/musicalVocalService');
+const conversionVersion = 'a'.repeat(64);
+const conversionModel = `studio/my-voice:${conversionVersion}`;
+const pilotEnv = { REPLICATE_API_KEY: 'test-only', STUDIO_SEED_VC_MODEL: conversionModel, STUDIO_SHORT_VOICE_PILOT_UIDS: 'test-owner' };
 const source = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
 const route = source.slice(source.indexOf("app.post('/api/generate-speech'"), source.indexOf("app.post('/api/generate-audio'"));
 
@@ -19,24 +22,40 @@ async function request(body, failStem = false, options = {}) {
     verifyFirebaseToken() {}, requireAuthForPersonalVoice() {}, requireAuthOrFreeLimit() {}, generationLimiter() {}, checkCreditsFor: () => () => {},
     process: { env: options.env || { REPLICATE_API_KEY: 'test-only' } },
     logger: { info() {}, warn() {}, error() {} },
-    requestsPersonalVoice, generateMusicalVocal, separateSongStems, separateVocal, Buffer,
+    requestsPersonalVoice, generateMusicalVocal, generateShortVoiceSong, verifyShortVoiceModel, separateSongStems, separateVocal, Buffer,
+    shortVoiceModelFor: uid => shortVoiceModelFor(uid, options.env),
+    renderShortVoiceSong: async (vocal, _lead, beat) => {
+      events.push('render');
+      assert.equal(beat, 'https://example.test/instrumental.mp3');
+      return { vocal, master: 'data:audio/mpeg;base64,bWl4', duration: 120 };
+    },
     crypto: require('node:crypto'), URL, AbortSignal,
-    approvedSingingReference: options.personal ? async () => ({ id: 'approved', url: 'https://example.test/approved.wav' }) : approvedSingingReference,
+    approvedSingingReference: options.personal ? async () => ({ id: 'approved', url: 'https://example.test/approved.wav', sourceKind: options.personal === 'short' ? 'short-voice' : 'isolated-vocal' }) : approvedSingingReference,
     personalLyricsError, getFirestoreDb: () => null, getStorageBucket: () => null,
     analyzeSongReferences: async () => { events.push('reference-analysis'); return { key_characteristics: 'warm guitar' }; },
     fetch: async (url, init) => {
       if (String(url).includes('/music-01/')) { events.push('personal-performance'); inputs.push(JSON.parse(init.body).input); return options.failPersonal ? { ok: false, status: 503, text: async () => 'Unavailable' } : { ok: true, json: async () => ({ status: 'succeeded', output: 'https://example.test/new-personal-song.mp3' }) }; }
       return { ok: true };
     },
-    Replicate: class {},
+    fetchWithTimeout: async () => {
+      events.push('converter-preflight');
+      return { ok: !options.inaccessibleConverter, json: async () => ({
+        id: conversionVersion, openapi_schema: { components: { schemas: {
+          Input: { properties: { audio: {}, voice_sample: {}, pitch_shift: {} } },
+          Output: { properties: { vocals: {} } },
+        } } },
+      }) };
+    },
     getOwnedVoiceRecord: async () => null,
     refundCredits: async () => { refunds++; },
     safeErrorDetail: error => error.message,
-    runReplicateWithRateLimitRetry: async (_client, model, options) => {
+    runReplicateWithRateLimitRetry: async (model, input) => {
       models.push(model);
-      events.push(model === SONG_MODEL ? 'performance' : 'separation');
-      inputs.push(options.input);
+      events.push(model === SONG_MODEL ? 'performance' : model === STEM_MODEL ? 'separation' : 'conversion');
+      inputs.push(input);
       if (model === SONG_MODEL) return 'https://example.test/song.mp3';
+      if (model === conversionModel) return { vocals: options.failConversion
+        ? 'https://example.test/vocal.mp3' : 'https://example.test/converted.wav' };
       return failStem
         ? { other: 'https://example.test/instrumental.mp3' }
         : {
@@ -63,6 +82,39 @@ test('production vocal handler returns one coherent master and its matched stems
   assert.equal(response.result.requiresHumanReview, true);
   assert.equal(response.models.length, 2);
   assert.equal(response.refunds, 0);
+});
+
+test('My Voice pilot refuses other accounts and inaccessible converters before generation', async () => {
+  const body = { isPersonalVoice: true, personalReferenceId: 'approved' };
+  const unauthorized = await request(body, false, {
+    personal: 'short', env: { ...pilotEnv, STUDIO_SHORT_VOICE_PILOT_UIDS: 'another-account' },
+  });
+  const inaccessible = await request(body, false, { personal: 'short', env: pilotEnv, inaccessibleConverter: true });
+  for (const outcome of [unauthorized, inaccessible]) {
+    assert.equal(outcome.status, 503, JSON.stringify(outcome.result));
+    assert.equal(outcome.result.code, 'VOCAL_PROVIDER_UNAVAILABLE');
+    assert.equal(outcome.refunds, 1);
+    assert.deepEqual(outcome.models, []);
+  }
+  assert.deepEqual(unauthorized.events, []);
+  assert.deepEqual(inaccessible.events, ['converter-preflight']);
+});
+
+test('My Voice pilot returns the converted lead and never returns a guide as the user’s voice', async () => {
+  const body = { isPersonalVoice: true, personalReferenceId: 'approved', prompt: 'An original line for my song.\n'.repeat(25) };
+  const options = { personal: 'short', env: pilotEnv };
+  const success = await request(body, false, options);
+  assert.equal(success.status, 200, JSON.stringify(success.result));
+  assert.equal(success.result.vocalUrl, 'https://example.test/converted.wav');
+  assert.equal(success.result.instrumentalUrl, 'https://example.test/instrumental.mp3');
+  assert.equal(success.result.mixedAudioUrl, 'data:audio/mpeg;base64,bWl4');
+  assert.deepEqual(success.events, ['converter-preflight', 'performance', 'separation', 'conversion', 'render']);
+  const failure = await request(body, false, { ...options, failConversion: true });
+  assert.equal(failure.status, 503);
+  assert.equal(failure.result.failureStage, 'voice-conversion');
+  assert.equal(failure.refunds, 1);
+  assert.equal(failure.result.vocalUrl, undefined);
+  assert.deepEqual(failure.events, ['converter-preflight', 'performance', 'separation', 'conversion']);
 });
 
 test('missing singing configuration refunds without invoking legacy singing or speech fallbacks', async () => {

@@ -51,8 +51,11 @@ jobs:
       - name: Verify deployment environment contract
         run: npm run check:env-template
 
-      - name: Check backend syntax
-        run: node --check backend/server.js
+      - name: Verify backend release wiring
+        run: npm --prefix backend run build
+
+      - name: Reject mock generation paths
+        run: node scripts/verify-generation-truth.mjs
 
       - name: Enforce storage privacy contract
         run: npm run privacy:check

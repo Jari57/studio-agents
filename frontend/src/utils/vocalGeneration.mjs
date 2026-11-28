@@ -15,13 +15,15 @@ export function vocalGenerationRequest(options = {}) {
   request.outputFormat = options.outputFormat || 'music';
   const musical = request.outputFormat === 'music' || /singer|rapper/.test(request.style) || !!options.backingTrackUrl;
   request.isPersonalVoice = options.isPersonalVoice === true || options.voiceSource === 'personal' || selectedStyle === 'cloned';
-  request.prompt = String(request.isPersonalVoice && musical
+  const personalAudition = request.isPersonalVoice && musical && !options.shortVoiceSong;
+  request.prompt = String(personalAudition
     ? options.personalLyricsExcerpt || '' : options.prompt || '').trim();
-  if (!request.prompt) throw new Error(request.isPersonalVoice && musical
+  if (!request.prompt) throw new Error(personalAudition
     ? 'Open Voice & optional references and choose your approved singing reference and exact lyrics excerpt.'
     : 'Add lyrics before creating a vocal.');
-  if (musical && request.prompt.length > (request.isPersonalVoice ? 400 : 3500)) {
-    throw new Error(`Lyrics exceed the ${request.isPersonalVoice ? 400 : 3500}-character limit. Edit them before generating; nothing has been cut.`);
+  const lyricLimit = personalAudition ? 400 : 3500;
+  if (musical && request.prompt.length > lyricLimit) {
+    throw new Error(`Lyrics exceed the ${lyricLimit}-character limit. Edit them before generating; nothing has been cut.`);
   }
   if (request.isPersonalVoice && musical && !options.personalReferenceId) {
     throw new Error('Open Voice & optional references and choose an approved personal singing reference. A speech clone cannot substitute for it.');
@@ -31,10 +33,11 @@ export function vocalGenerationRequest(options = {}) {
   request.language = options.language || 'English';
   request.duration = options.duration || 120;
   request.agentId = 'vocal-arch';
-  request.speakerUrl = request.isPersonalVoice ? options.speakerUrl || null : null;
+  request.speakerUrl = request.isPersonalVoice && !options.shortVoiceSong ? options.speakerUrl || null : null;
   request.elevenLabsVoiceId = musical ? null : options.elevenLabsVoiceId || null;
   request.personalReferenceId = request.isPersonalVoice && musical ? options.personalReferenceId : null;
-  request.preferredProvider = musical ? (request.isPersonalVoice ? 'minimax-music' : null) : options.preferredProvider || null;
+  request.preferredProvider = musical ? (personalAudition ? 'minimax-music' : null) : options.preferredProvider || null;
+  delete request.shortVoiceSong;
   delete request.personalLyricsExcerpt;
   delete request.voiceSource;
   delete request.voiceStyle;

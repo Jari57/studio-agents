@@ -43,6 +43,8 @@ export function songLyricStructure(duration, structure = 'full') {
 export function musicalStageLabel(status) {
   if (status === 'generating-musical-performance' || status === 'minimax-starting') return 'Creating the sung performance and its accompaniment';
   if (status === 'separating-vocal') return 'Separating matching vocal and instrumental stems';
+  if (status === 'performing-in-your-voice') return 'Applying your voice to the performance';
+  if (status === 'mixing-your-performance') return 'Mixing your voice with the matching accompaniment';
   if (/^minimax-poll(?:ing|-\d+)$/.test(String(status))) return 'Waiting for the musical performance — your job is still running';
   return null;
 }

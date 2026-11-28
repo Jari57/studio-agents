@@ -87,26 +87,35 @@ test.describe('release smoke checks', () => {
     await expect(selector).toHaveValue('legacy');
   });
 
-  test('saved auditions resume, recordings stay local until preparation, and earlier takes can be auditioned', async ({ page }) => {
+  for (const shortVoiceSongs of [false, true]) test(shortVoiceSongs
+    ? 'My Voice saves a short recording in one confirmation and selects it for a song'
+    : 'saved auditions resume, recordings stay local until preparation, and earlier takes can be auditioned', async ({ page }) => {
     test.setTimeout(30000);
     const audition = { id: 'pending', name: 'Hook.mp3', status: 'needs-listening-review', url: '/fixture/audition.wav', quality: { duration: 25 } };
     const actions: string[] = [];
     let preparationAttempts = 0;
+    let recordingOptions: Record<string, unknown> = {};
+    const preparedRecording = shortVoiceSongs ? { ...audition, id: 'recorded', sourceKind: 'short-voice', status: 'ready' }
+      : { ...audition, id: 'recorded' };
     const fixture = createServer((request, response) => {
       response.setHeader('Access-Control-Allow-Origin', FRONTEND_URL);
       response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       if (request.method === 'OPTIONS') { response.writeHead(204).end(); return; }
       actions.push(`${request.method} ${request.url}`);
-      request.resume();
+      if (request.url?.endsWith('/prepare')) {
+        let body = '';
+        request.on('data', chunk => body += String(chunk));
+        request.on('end', () => { recordingOptions = JSON.parse(body); });
+      } else request.resume();
       if (request.url?.endsWith('/prepare') && ++preparationAttempts === 1) {
         response.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Temporary preparation failure' }));
         return;
       }
       const result = request.url?.endsWith('/approve') ? { reference: { ...audition, status: 'ready' } }
-        : request.url?.endsWith('/prepare') ? { reference: { ...audition, id: 'recorded' } }
+        : request.url?.endsWith('/prepare') ? { reference: preparedRecording }
         : request.url?.endsWith('/upload-asset') ? { url: '/fixture/recorded.webm', assetId: 'recording' }
-        : { references: [audition] };
+        : { references: [audition], shortVoiceSongs };
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
     });
     await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
@@ -150,16 +159,21 @@ test.describe('release smoke checks', () => {
       await page.getByRole('button', { name: 'Add a new sample' }).click();
       await page.getByRole('button', { name: 'Record sample' }).click();
       await expect(page.getByRole('timer')).toBeVisible();
-      await page.clock.fastForward(17000);
+      await page.clock.fastForward(shortVoiceSongs ? 9000 : 17000);
       await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
       await expect(page.getByLabel('Listen to your recording')).toHaveAttribute('src', /^blob:/);
-      await expect(page.getByRole('button', { name: 'Prepare sample' })).toBeDisabled();
+      const save = page.getByRole('button', { name: shortVoiceSongs ? 'Use this voice' : 'Prepare sample' });
+      await expect(save).toBeDisabled();
       expect(actions).toHaveLength(2);
-      await page.getByLabel(/This is my voice/).check();
-      await page.getByRole('button', { name: 'Prepare sample' }).click();
+      await page.getByLabel(shortVoiceSongs ? /I listened to the clip/ : /This is my voice/).check();
+      await save.click();
       await expect(page.getByRole('alert')).toHaveText('Temporary preparation failure');
-      await page.getByRole('button', { name: 'Prepare sample' }).click();
-      await expect(page.getByLabel('Listen to the prepared voice sample')).toBeVisible();
+      await save.click();
+      if (shortVoiceSongs) {
+        await expect(page.getByLabel('Approved singing reference')).toHaveValue('recorded');
+        await expect(page.getByLabel('Lyrics for this take')).toHaveCount(0);
+        await expect.poll(() => recordingOptions).toMatchObject({ sourceKind: 'short-voice', consentConfirmed: true, listenedAndApproved: true });
+      } else await expect(page.getByLabel('Listen to the prepared voice sample')).toBeVisible();
       expect(actions.filter(action => action === 'POST /api/upload-asset')).toHaveLength(1);
       expect(actions.filter(action => action === 'POST /api/v2/singing-references/prepare')).toHaveLength(2);
       expect(await page.evaluate(() => (window as Window & { studioFixtureCapture: { stopped: number } }).studioFixtureCapture.stopped)).toBe(1);

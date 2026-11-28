@@ -20,12 +20,19 @@ for (const target of targets) {
     throw new Error(`${target.name} dependencies are missing; run npm ci before the lint gate.`);
   }
 
-  const result = spawnSync(process.execPath, [eslint, ...target.files, '--format', 'json'], {
+  const result = spawnSync(process.execPath, [eslint, ...target.files, '--format', 'json', '--exit-on-fatal-error'], {
     cwd: resolve(target.cwd),
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
   });
-  const reports = JSON.parse(result.stdout || '[]');
+  if (result.error || ![0, 1].includes(result.status)) {
+    const reason = result.error?.message || result.stderr?.trim() || result.signal || `exit ${result.status}`;
+    throw new Error(`${target.name} ESLint could not complete. ${reason}`);
+  }
+  const reports = JSON.parse(result.stdout);
+  if (!Array.isArray(reports) || reports.length === 0) {
+    throw new Error(`${target.name} ESLint did not report any files.`);
+  }
   const current = Object.fromEntries(reports
     .map((report) => [relative(process.cwd(), report.filePath).replaceAll('\\', '/'), report.errorCount])
     .filter(([, count]) => count > 0));

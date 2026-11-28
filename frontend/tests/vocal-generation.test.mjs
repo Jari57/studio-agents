@@ -20,6 +20,17 @@ test('all vocal entry points preserve the full lyric, language, style and durati
   assert.throws(() => vocalGenerationRequest({ prompt: 'a'.repeat(3501) }), /nothing has been cut/);
 });
 
+test('a short spoken reference uses full song lyrics without exposing the sample URL or asking for a verse', () => {
+  const lyrics = 'Original song lyric\n'.repeat(40).trim();
+  const payload = vocalGenerationRequest({ style: 'cloned', shortVoiceSong: true, prompt: lyrics,
+    personalLyricsExcerpt: 'Old audition excerpt', personalReferenceId: 'approved', speakerUrl: 'https://example.test/private.wav' });
+  assert.equal(payload.prompt, lyrics);
+  assert.equal(payload.personalReferenceId, 'approved');
+  assert.equal(payload.speakerUrl, null);
+  assert.equal(payload.preferredProvider, null);
+  assert.equal('shortVoiceSong' in payload, false);
+});
+
 test('personal identity requires its approved reference and explicit excerpt', () => {
   assert.throws(() => vocalGenerationRequest({ prompt: 'Full song', style: 'cloned', elevenLabsVoiceId: 'speech-clone' }), /approved singing reference/);
   const payload = vocalGenerationRequest({ style: 'cloned', personalLyricsExcerpt: 'These exact words',

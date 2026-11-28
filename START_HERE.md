@@ -1,112 +1,26 @@
-# 🚀 Quick Start Guide - No More Localhost Crashes!
+# StudioAgentsAI quick start
 
-## The Problem
-Your localhost keeps crashing because of:
-- ❌ Running from wrong directory
-- ❌ Port conflicts (Node processes not killed)
-- ❌ Missing environment variables
-- ❌ Multiple instances running
+Install Node.js 22.12 or later, then install the locked dependencies from the repository root.
 
-## The Solution - Easy Commands
-
-### From Root Directory (Always Run These)
-
-```powershell
-# 1. Kill all Node processes (fixes port conflicts)
-npm run kill
-
-# 2. Start frontend (Vite dev server on port 5173)
-npm run dev
-
-# 3. Start backend (in SEPARATE terminal on port 3001)
-npm run backend
-
-# 4. Fresh start backend (kills old processes first)
-npm run fresh
-
-# 5. Build for production
-npm run build
-
-# 6. Install all dependencies
+```sh
 npm run install:all
 ```
 
-## Recommended Workflow
+Copy `backend/.env.example` to `backend/.env` and add the credentials for the features you need. Use `frontend/.env.example` for frontend environment settings.
 
-### Every Day Startup:
-```powershell
-# Terminal 1 - Backend
-cd c:\Users\jari5\whip-montez-live
-npm run fresh
+Start the backend and frontend in separate terminals from the repository root.
 
-# Terminal 2 - Frontend (wait 5 seconds after backend starts)
-cd c:\Users\jari5\whip-montez-live
-npm run dev
-```
-
-### When Localhost Crashes:
-```powershell
-# Kill everything and restart
-npm run kill
-# Wait 5 seconds
-npm run backend   # Terminal 1
-npm run dev       # Terminal 2
-```
-
-## URLs
-- **Frontend:** http://localhost:5173
-- **Backend:** http://localhost:3001
-- **Dashboard:** http://localhost:3001/dashboard
-
-## Troubleshooting
-
-### "Port 3001 already in use"
-```powershell
-npm run kill
-# Wait 5 seconds
+```sh
 npm run backend
-```
-
-### "Port 5173 already in use"
-```powershell
-npm run kill
-# Wait 5 seconds
 npm run dev
 ```
 
-### Backend won't start - Missing API Key
-```powershell
-# Check if GEMINI_API_KEY exists
-cd backend
-node check_env.js
+The frontend opens at http://localhost:5173 and the backend listens at http://localhost:3001. Use the URL printed by Vite if it selects a different frontend port.
 
-# If missing, add to backend/.env:
-# GEMINI_API_KEY=your_key_here
+If a port is already in use, stop the server that owns it with Ctrl+C in its terminal. To verify a change locally, run the backend tests and build both packages.
+
+```sh
+npm --prefix backend test
+npm --prefix backend run build
+npm run build
 ```
-
-### Vite keeps restarting
-- Too many file changes detected
-- Solution: Close other terminals running `npm run dev`
-- Or run: `npm run kill` first
-
-## Pro Tips
-- ✅ Always use TWO separate terminals (backend + frontend)
-- ✅ Start backend FIRST, wait 5 seconds, then start frontend
-- ✅ Run `npm run kill` before starting if you had crashes
-- ✅ Check backend logs for errors before starting frontend
-- ✅ Use `Ctrl+C` to stop servers gracefully (don't just close terminal)
-
-## Emergency Reset
-```powershell
-# Nuclear option - restart everything clean
-npm run kill
-timeout /t 5 /nobreak
-cd backend && npm install && cd ..
-cd frontend && npm install && cd ..
-npm run fresh     # Terminal 1
-npm run dev       # Terminal 2
-```
-
----
-**Made on:** December 13, 2025  
-**Last Updated:** Production hardening complete 🔒

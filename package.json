@@ -9,10 +9,8 @@
   "scripts": {
     "dev": "echo Starting frontend... && cd frontend && npm run dev",
     "backend": "echo Starting backend... && cd backend && npm start",
-    "kill": "powershell -Command \"Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force\" && echo All Node processes killed",
-    "fresh": "npm run kill && timeout /t 2 /nobreak && echo Starting fresh... && npm run backend",
     "video:reliability-check": "node --check backend/services/videoGenerationOrchestrator.js && node scripts/verify-video-reliability.mjs",
-    "build": "npm run video:reliability-check && npm run music-hub:truth-check && cd frontend && npm install --include=dev && npm run build",
+    "build": "npm run video:reliability-check && npm run music-hub:truth-check && npm --prefix frontend run build",
     "build:clean": "powershell -File scripts/cleanup-build.ps1 && npm run build",
     "clean": "powershell -File scripts/cleanup-build.ps1",
     "install:all": "npm ci && cd backend && npm ci && cd ../frontend && npm ci",

@@ -64,11 +64,12 @@ test('personal lyric limits never silently cut or repeat text', () => {
 });
 
 test('actual prepare/approve routes preserve source, separate song vocals and require listening approval', async () => {
-  const f = fixture(); const routes = {}; let isolated = 0;
+  const f = fixture(); const routes = {}; let isolated = 0; let shortEnabled = false;
   mountSingingReferenceRoutes({ get: (path, ...args) => routes[path] = args.at(-1), post: (path, ...args) => routes[path] = args.at(-1) }, {
     auth() {}, requireAuth() {}, limiter() {}, getDb: () => f.db, getBucket: () => f.bucket,
     upload: async bytes => ({ url: 'https://example.test/prepared.wav', path: 'users/alice/assets/prepared.wav', size: bytes.length }),
     isolate: async () => { isolated++; return 'https://example.test/isolated.wav'; }, readProviderAudio: async () => f.wav,
+    shortVoiceEnabled: () => shortEnabled,
   });
   async function invoke(path, body, params = {}) { let status = 200; let value; await routes[path]({ user: { uid: 'alice' }, body, params }, { status: n => { status = n; return { json: result => value = result }; }, json: result => value = result }); return { status, value }; }
   assert.equal((await invoke('/api/v2/singing-references/prepare', { assetId: 'source', sourceKind: 'song', consentConfirmed: false })).status, 400);
@@ -78,4 +79,17 @@ test('actual prepare/approve routes preserve source, separate song vocals and re
   assert.equal((await invoke('/api/v2/singing-references/:id/approve', { listenedAndApproved: false }, { id })).status, 400);
   assert.equal((await invoke('/api/v2/singing-references/:id/approve', { listenedAndApproved: true }, { id })).value.reference.status, 'ready');
   assert.ok(f.documents.has('users/alice/assets/source'));
+  const path = '/api/v2/singing-references/prepare';
+  const clip = { assetId: 'source', sourceKind: 'short-voice', consentConfirmed: true };
+  assert.equal((await invoke(path, { ...clip, listenedAndApproved: true })).status, 503);
+  shortEnabled = true;
+  assert.equal((await invoke(path, clip)).status, 400);
+  const short = await invoke(path, { ...clip, listenedAndApproved: true });
+  assert.equal(short.status, 200, JSON.stringify(short.value));
+  assert.equal(short.value.reference.sourceKind, 'short-voice');
+  assert.equal(short.value.reference.status, 'ready');
+  assert.equal(short.value.reference.quality.duration, 12);
+  assert.equal((await approvedSingingReference(f.db, f.bucket, 'alice', short.value.reference.id)).id, short.value.reference.id);
+  await assert.rejects(approvedSingingReference(f.db, f.bucket, 'bob', short.value.reference.id), { status: 403 });
+  assert.equal(isolated, 1);
 });

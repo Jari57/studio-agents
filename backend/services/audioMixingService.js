@@ -488,6 +488,29 @@ async function mixMultipleStems(rawTracks, options = {}, logger) {
 // Read container metadata without reversing/buffering an entire audio file.
 // Only fade-out tracks need this; unknown duration fails rather than silently
 // dropping an artist's requested fade.
+async function renderShortVoiceSong(vocalUrl, guideUrl, beatUrl) {
+  const folder = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'studio-voice-song-'));
+  const vocalPath = path.join(folder, 'voice.wav');
+  const guidePath = path.join(folder, 'guide.audio');
+  const beatPath = path.join(folder, 'beat.audio');
+  const outputPath = path.join(folder, 'song.mp3');
+  try {
+    await downloadAudio(vocalUrl, vocalPath);
+    await downloadAudio(guideUrl, guidePath);
+    await downloadAudio(beatUrl, beatPath);
+    const guideDuration = await readProducerDuration(guidePath);
+    const duration = await readProducerDuration(vocalPath);
+    const beatDuration = await readProducerDuration(beatPath);
+    if (guideDuration < 20 || Math.abs(duration - guideDuration) > 0.2 || Math.abs(beatDuration - guideDuration) > 0.25) {
+      throw new Error('The converted vocal and accompaniment did not retain the guide’s duration');
+    }
+    await mixAudioProfessional({ vocalPath, beatPath, outputPath, autoDuck: false });
+    return { vocal: vocalUrl, master: `data:audio/mpeg;base64,${fs.readFileSync(outputPath).toString('base64')}`, duration };
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function readProducerDuration(inputPath) {
   const { execFile } = require('child_process');
   return new Promise((resolve, reject) => {
@@ -921,6 +944,7 @@ function applyAutoTuneEffect(vocalPath, genre, outputPath, logger) {
 
 module.exports = {
   mixAudioProfessional,
+  renderShortVoiceSong,
   mixAudioFromUrls,
   mixMultipleStems,
   normalizeProducerTracks,

@@ -11,8 +11,8 @@ frontend/          React 19 + Vite 7 (ES modules)
   src/firebase.js    Firebase SDK init (Auth, Firestore, Storage) + upload/delete helpers
   src/components/    StudioView (main UI), LandingPage, StudioOrchestratorV2,
                      ProjectHubV3, AdminAnalytics, MultiAgentDemo, etc.
-  src/hooks/         useSafeAsync, useVoice, useLazyLoadImages, useSwipeNavigation
-  src/utils/         demoMode (code "pitch"), errorMonitoring, analytics, mediaUtils
+  src/hooks/         useVoice, useLazyLoadImages, useSwipeNavigation
+  src/utils/         errorMonitoring, analytics, mediaUtils
 
 backend/           Express 5 + CommonJS (Node 18+)
   server.js          Single ~7000-line file — all routes, middleware, AI integrations
@@ -75,10 +75,9 @@ cd frontend && npm run check:circular    # Check for circular dependencies
 ## Key patterns
 
 - **Lazy loading:** All heavy components use `React.lazy()` in `App.jsx`
-- **Demo mode:** Activated via code "pitch" or `?demo=pitch` — returns mock data, skips credits (`frontend/src/utils/demoMode.js`)
 - **Middleware chain:** `verifyFirebaseToken → requireAdmin/checkCreditsFor → rateLimiter → handler`
 - **Error handling:** Winston logger (file + console), Morgan for HTTP logs, `ErrorBoundary.jsx` on frontend
-- **Vite build:** Chunk splitting (firebase, react, icons, vendor), gzip+brotli compression, terser minification
+- **Vite build:** Chunk splitting (firebase, react, icons, vendor), Terser minification, and optional bundle report with `STUDIO_ANALYZE=true`. Vercel and the Railway server handle transfer compression.
 - **Offline persistence:** Firestore `enableIndexedDbPersistence` is enabled in `firebase.js` for resilience on flaky connections
 
 ## What NOT to do

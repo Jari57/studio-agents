@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto');
 const { readOwnedAudio, prepareReferenceAudio, ownedAudioAsset, referenceError } = require('./voiceReferences');
 
-function mountSingingReferenceRoutes(app, { auth, requireAuth, limiter, getDb, getBucket, upload, isolate, readProviderAudio }) {
+function mountSingingReferenceRoutes(app, { auth, requireAuth, limiter, getDb, getBucket, upload, isolate, readProviderAudio, shortVoiceEnabled = () => false }) {
   const library = (db, uid) => db.collection('users').doc(uid).collection('singingReferences');
   const replyError = (res, error) => res.status(error.status || 503).json({ error: error.status ? error.message : 'Voice preparation did not finish. Your original recording is unchanged; retry preparation.' });
   app.get('/api/v2/singing-references', auth, requireAuth, async (req, res) => {
@@ -9,18 +9,23 @@ function mountSingingReferenceRoutes(app, { auth, requireAuth, limiter, getDb, g
       const db = getDb();
       if (!db) throw referenceError('Voice library unavailable', 503);
       const result = await library(db, req.user.uid).orderBy('createdAt', 'desc').limit(50).get();
-      res.json({ references: result.docs.map(doc => ({ ...doc.data(), id: doc.id })) });
+      res.json({ shortVoiceSongs: shortVoiceEnabled(req.user.uid), references: result.docs.map(doc => ({ ...doc.data(), id: doc.id })) });
     } catch (error) { replyError(res, error); }
   });
 
   app.post('/api/v2/singing-references/prepare', auth, requireAuth, limiter, async (req, res) => {
     try {
-      const { assetId, sourceKind, consentConfirmed, startSeconds, durationSeconds, name } = req.body || {};
+      const { assetId, sourceKind, consentConfirmed, listenedAndApproved, startSeconds, durationSeconds, name } = req.body || {};
       if (consentConfirmed !== true) throw referenceError('Confirm that you own this voice or have the singer’s explicit permission to clone it', 400);
-      if (!['isolated-vocal', 'song'].includes(sourceKind)) throw referenceError('Select a vocal-only recording or a song containing one singer', 400);
+      const shortVoice = sourceKind === 'short-voice';
+      if (!['isolated-vocal', 'song', 'short-voice'].includes(sourceKind)) throw referenceError('Select a vocal-only recording or a song containing one singer', 400);
+      if (shortVoice && !shortVoiceEnabled(req.user.uid)) throw referenceError('Short-sample song generation is unavailable', 503);
+      if (shortVoice && listenedAndApproved !== true) throw referenceError('Listen to your clip and confirm this is the authorized voice', 400);
       const db = getDb(); const bucket = getBucket(); const uid = req.user.uid;
       const source = await readOwnedAudio(db, bucket, uid, { assetId });
-      let prepared = await prepareReferenceAudio(source.bytes, { startSeconds, durationSeconds });
+      let prepared = await prepareReferenceAudio(source.bytes, shortVoice
+        ? { startSeconds: 0, durationSeconds: 12, shortVoice: true }
+        : { startSeconds, durationSeconds });
       let processing = 'decoded-vocal-excerpt';
       if (sourceKind === 'song') {
         // Isolate only the explicitly selected excerpt, never a whole song on every retry.
@@ -42,7 +47,9 @@ function mountSingingReferenceRoutes(app, { auth, requireAuth, limiter, getDb, g
         preparedAssetId: asset.id, preparedSha256: hash, url: stored.url,
         excerpt: prepared.excerpt, quality: prepared.quality, processing,
         consent: { confirmed: true, version: 1, recordedAt: createdAt },
-        status: 'needs-listening-review', review: { approved: false }, createdAt,
+        status: shortVoice ? 'ready' : 'needs-listening-review',
+        review: shortVoice ? { approved: true, reviewedAt: createdAt, reviewerUid: uid } : { approved: false },
+        createdAt,
       };
       const doc = await library(db, uid).add(record);
       res.json({ reference: { ...record, id: doc.id } });

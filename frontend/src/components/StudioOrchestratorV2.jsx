@@ -2408,6 +2408,9 @@ export default function StudioOrchestratorV2({
   const [personalReferenceId, setPersonalReferenceId] = useState(null);
   const [personalLyricsExcerpt, setPersonalLyricsExcerpt] = useState('');
   const [singingLibrary, setSingingLibrary] = useState({ references: [], status: 'idle', ownerUid: null });
+  const shortVoiceSong = outputFormat === 'music' && voiceSource === 'personal'
+    && singingLibrary.shortVoiceSongs === true
+    && singingLibrary.references.some(item => item.id === personalReferenceId && item.sourceKind === 'short-voice');
   const [activePerformance, setActivePerformance] = useState(null);
   const [renderedMixSignature, setRenderedMixSignature] = useState('');
   const currentSongSessionRef = useRef(null);
@@ -3491,7 +3494,7 @@ export default function StudioOrchestratorV2({
     }
 
     // Track whether we're starting fresh (state was cleared)
-    if (voiceSource === 'personal' && outputFormat === 'music' && productionScope(requestedAgents, includeVocals).vocals
+    if (voiceSource === 'personal' && outputFormat === 'music' && !shortVoiceSong && productionScope(requestedAgents, includeVocals).vocals
       && !(resumeJob && mediaUrlsRef.current.vocals)
       && (!personalLyricsExcerpt.trim() || personalLyricsExcerpt.trim().length > 400)) {
       openSongVoiceSettings();
@@ -3557,8 +3560,7 @@ export default function StudioOrchestratorV2({
     const currentSelectedAgents = requestedAgents;
     const requestedScope = productionScope(currentSelectedAgents, includeVocals);
     const coherentSongRun = requestedScope.finalMix
-      && voiceSource !== 'personal'
-      && voiceStyle !== 'cloned';
+      && (shortVoiceSong || (voiceSource !== 'personal' && voiceStyle !== 'cloned'));
     
     const activeSlots = Object.entries(currentSelectedAgents).filter(([, v]) => v);
     devLog('[handleGenerate] Final activeSlots:', activeSlots);
@@ -3862,7 +3864,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         // A recovered lyric checkpoint is authoritative even if the later
         // vocal stage never started. Reusing it avoids paying for the same
         // writing stage twice after a refresh.
-        if (voiceSource === 'personal' && outputFormat === 'music' && includeVocals) {
+        if (voiceSource === 'personal' && outputFormat === 'music' && includeVocals && !shortVoiceSong) {
           lyricsResult = personalLyricsExcerpt.trim();
           outputsRef.current = { ...outputsRef.current, lyrics: lyricsResult };
           setOutputs(prev => ({ ...prev, lyrics: lyricsResult }));
@@ -4545,13 +4547,13 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       const request = vocalGenerationRequest({
         prompt: lyricsText, style: selection.voiceStyle, voiceSource: selection.voiceSource,
         rapStyle, genre: genre || style.toLowerCase().split('/')[0].trim(), language,
-        duration: actualBeatDurationRef.current || duration || 120, bpm: projectBpm,
+        duration: (shortVoiceSong ? duration : actualBeatDurationRef.current || duration) || 120, bpm: projectBpm,
         quality: vocalQuality, outputFormat, musicalDirection: outputsRef.current.audio || outputs.audio || songIdea,
-        mood, songStructure, personalLyricsExcerpt, personalReferenceId,
+        mood, songStructure, personalLyricsExcerpt, personalReferenceId, shortVoiceSong,
         speakerUrl: voiceSampleUrl, elevenLabsVoiceId: clonedVoiceId || elevenLabsVoiceId,
         referenceSongUrl: selection.voiceSource === 'studio' ? referenceSongUrl || null : null,
         songReferences: songReferences.map(ref => ({ ...(ref.assetId ? { assetId: ref.assetId } : {}), url: ref.url })),
-        backingTrackUrl: mediaUrlsRef.current.audio || null,
+        backingTrackUrl: shortVoiceSong ? null : mediaUrlsRef.current.audio || null,
       });
       vocalCreationInFlightRef.current = true;
       setGeneratingMedia(prev => ({ ...prev, vocals: true }));
@@ -7014,6 +7016,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   <>
                     <Sparkles size={18} />
                     <span>{quickOutcome === 'song-draft' ? 'Create Draft'
+                      : shortVoiceSong ? (quickOutcome === 'full-package' ? 'Create package in my voice' : 'Create song in my voice')
                       : voiceSource === 'personal' ? (quickOutcome === 'full-package' ? 'Create package with vocal take' : 'Create vocal take')
                       : quickOutcome === 'full-package' ? (creatorMode === 'creator' ? 'Create Full Project' : 'Create Full Package') : 'Create Song'}</span>
                   </>
@@ -7025,7 +7028,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre)?.hint && <>
                   {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre).hint} Tempo and lyric language are adjustable in Advanced.{' '}
                 </>}
-                {voiceSource === 'personal'
+                {shortVoiceSong ? 'Your voice sample guides the sung or rapped performance and its matching music.' : voiceSource === 'personal'
                   ? 'My voice creates a short musical take of up to about a minute.'
                   : 'The studio performer creates a vocal with matching music. Choose your performer in Song voice & references.'}
               </p>

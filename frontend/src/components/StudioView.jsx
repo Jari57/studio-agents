@@ -30,7 +30,6 @@ import {
   // Note: collection, getDocs, query, orderBy, deleteDoc moved to backend API
 } from '../firebase';
 import { AGENTS, BACKEND_URL, getAgentHex, CREATOR_MODES, getCreatorMode } from '../constants';
-import { getDemoModeState, getMockResponse, toggleDemoMode, checkDemoCode, DEMO_BANNER_STYLES } from '../utils/demoMode';
 import { Analytics, trackPageView } from '../utils/analytics';
 import { setUser as setSentryUser, clearUser as clearSentryUser } from '../utils/errorMonitoring';
 import { formatImageSrc, formatAudioSrc, formatVideoSrc } from '../utils/mediaUtils';
@@ -590,7 +589,6 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
     return localStorage.getItem(`studio_help_${uid}`) || '';
   });
   const [showNudge, setShowNudge] = useState(true);
-  const [showDemoBanner, setShowDemoBanner] = useState(getDemoModeState());
   const [playingItem, setPlayingItem] = useState(null);
   const [previewItem, setPreviewItem] = useState(null);
   const [previewPrompt, setPreviewPrompt] = useState(() => {
@@ -4498,18 +4496,6 @@ const fetchUserCredits = useCallback(async (uid) => {
 
     devLog('[handleGenerate] Prompt found:', promptValue.substring(0, 30) + '...');
 
-    // Check if user typed the demo code ("pitch")
-    if (checkDemoCode(promptValue)) {
-      setShowDemoBanner(true);
-      updateAgentPrompt('', targetAgentSnapshot.id);
-      
-      toast.success('(theater) Demo mode activated! Type "pitch" again to generate a demo response.', {
-        duration: 5000,
-        icon: '(video)'
-      });
-      return;
-    }
-
     // Identify feature type and cost
     const isImageAgent = ['album', 'visual-art', 'cover-art', 'art', 'video-art', 'flux', 'trends', 'social'].includes(agentId);
     const isVideoAgent = ['video', 'video-creator', 'video-gen', 'sora', 'veo', 'kling'].includes(agentId);
@@ -4569,31 +4555,6 @@ const fetchUserCredits = useCallback(async (uid) => {
       isVideoAgent,
       hasContext: !!contextLyrics
     });
-
-    // Demo mode - return mock response without hitting API
-    if (getDemoModeState()) {
-      setIsGenerating(true);
-      const toastId = toast.loading(`${targetAgentSnapshot.name} is working... (Demo Mode)`);
-      try {
-        const mockOutput = await getMockResponse(targetAgentSnapshot.id, promptValue);
-        // Store demo result in agent previews cache
-        setAgentPreviews(prev => ({
-          ...prev,
-          [targetAgentSnapshot.id]: {
-            output: mockOutput,
-            timestamp: Date.now(),
-            isDemo: true
-          }
-        }));
-        setActiveTab('result');
-        toast.success('Demo response generated!', { id: toastId });
-      } catch (err) {
-        toast.error('Demo error: ' + err.message, { id: toastId });
-      } finally {
-        setIsGenerating(false);
-      }
-      return;
-    }
 
     // Check if user can generate (free limit or credits)
     if (!canGenerate(featureType)) {
@@ -11525,21 +11486,6 @@ ABSOLUTE RULES (violating any = failure):
 
   return (
     <div className={`studio-container studio-shell ${theme}-theme`} {...swipeHandlers}>
-      {/* Demo Mode Banner */}
-      {showDemoBanner && (
-        <div 
-          onClick={() => {
-            toggleDemoMode();
-            setShowDemoBanner(false);
-            toast.success('Demo mode disabled - using real API');
-          }}
-          style={DEMO_BANNER_STYLES.container}
-          title="Click to disable demo mode"
-        >
-          <span>{DEMO_BANNER_STYLES.icon}</span>
-          <span>{DEMO_BANNER_STYLES.text}</span>
-        </div>
-      )}
       <aside className="studio-nav studio-sidebar">
         <div className="studio-nav-logo" onClick={() => onBack?.()}>
           <div className="logo-box studio-logo">

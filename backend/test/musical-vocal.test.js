@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { SONG_MODEL, STEM_MODEL, generateMusicalVocal, separateSongStems, separateVocal } = require('../services/musicalVocalService');
+const { SONG_MODEL, STEM_MODEL, generateMusicalVocal, separateSongStems, separateVocal, shortVoiceModelFor, verifyShortVoiceModel, generateShortVoiceSong } = require('../services/musicalVocalService');
+const { renderShortVoiceSong } = require('../services/audioMixingService');
+const { execFileSync } = require('node:child_process');
 const brief = { lyrics: '[Verse]\nAn original test lyric line', style: 'singer', genre: 'soul', duration: 30, bpm: 92 };
 
 test('musical generation returns a matched vocal, instrumental, and master with unchanged lyrics', async () => {
@@ -63,4 +65,76 @@ test('one separation call preserves both sides of the same performance', async (
     vocalUrl: 'https://example.test/vocals.mp3',
     instrumentalUrl: 'https://example.test/instrumental.mp3',
   });
+});
+
+test('My Voice verifies a pinned singing converter contract before purchasing a prediction', async () => {
+  const version = 'a'.repeat(64);
+  const model = `studio/voice:${version}`;
+  const env = { STUDIO_SEED_VC_MODEL: model, REPLICATE_API_KEY: 'test' };
+  assert.equal(shortVoiceModelFor('owner', env), null);
+  assert.equal(shortVoiceModelFor('owner', { ...env, STUDIO_SHORT_VOICE_PILOT_UIDS: 'owner', REPLICATE_API_KEY: '' }), null);
+  assert.equal(shortVoiceModelFor('owner', { ...env, STUDIO_SHORT_VOICE_PILOT_UIDS: 'owner' }), model);
+  assert.equal(shortVoiceModelFor('other', { ...env, STUDIO_SHORT_VOICE_PILOT_UIDS: 'owner' }), null);
+  assert.equal(shortVoiceModelFor('owner', { ...env, STUDIO_SHORT_VOICE_PUBLIC: 'true', STUDIO_SEED_VC_MODEL: 'studio/voice' }), null);
+  assert.equal(shortVoiceModelFor('other', { ...env, STUDIO_SHORT_VOICE_PUBLIC: 'true' }), model);
+  assert.equal(shortVoiceModelFor(null, { ...env, STUDIO_SHORT_VOICE_PUBLIC: 'true' }), null);
+  await verifyShortVoiceModel(model, 'test', async (url, options) => {
+    assert.equal(url, `https://api.replicate.com/v1/models/studio/voice/versions/${version}`);
+    assert.equal(options.headers.Authorization, 'Bearer test');
+    return { ok: true, json: async () => ({ id: version, openapi_schema: { components: { schemas: {
+      Input: { properties: { audio: {}, voice_sample: {}, pitch_shift: {} } }, Output: { properties: { vocals: {} } },
+    } } } }) };
+  });
+  await assert.rejects(verifyShortVoiceModel(model, 'test', async () => ({ ok: false })), /unavailable or incompatible/);
+});
+
+test('My Voice changes the isolated guide vocal and renders it with the same performance accompaniment', async () => {
+  const guide = 'https://example.test/guide.mp3';
+  const lead = 'https://example.test/lead.mp3';
+  const beat = 'https://example.test/beat.mp3';
+  const sample = 'https://example.test/private-voice.wav';
+  const vocal = 'https://example.test/converted.wav';
+  const calls = [];
+  const run = async (model, input) => {
+    calls.push({ model, input });
+    if (model === SONG_MODEL) return guide;
+    if (model === STEM_MODEL) return { vocals: lead, other: beat };
+    return { vocals: vocal };
+  };
+  const result = await generateShortVoiceSong(brief, { model: 'fixture', voiceSample: sample, run,
+    render: async (...sources) => {
+      assert.deepEqual(sources, [vocal, lead, beat]);
+      return { vocal, master: 'data:audio/mpeg;base64,bWl4', duration: 30 };
+    },
+  });
+  assert.deepEqual(calls.map(call => call.model), [SONG_MODEL, STEM_MODEL, 'fixture']);
+  assert.equal(calls[0].input.lyrics, brief.lyrics);
+  assert.match(calls[0].input.prompt, /one clear solo lead/i);
+  assert.deepEqual(calls[2].input, { audio: lead, voice_sample: sample, pitch_shift: 0 });
+  assert.equal(result.instrumentalUrl, beat);
+  assert.equal(result.songUrl, 'data:audio/mpeg;base64,bWl4');
+  await assert.rejects(generateShortVoiceSong(brief, { model: 'fixture', voiceSample: sample, render: assert.fail,
+    run: (model, input) => model === 'fixture' ? { vocals: lead } : run(model, input),
+  }), { stage: 'voice-conversion', message: 'The conversion did not return a new vocal' });
+});
+
+test('My Voice renders a playable master with real FFmpeg and rejects a truncated conversion', async () => {
+  const ffmpeg = require('ffmpeg-static');
+  const tone = (frequency, duration) => {
+    const wav = execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i',
+      `sine=frequency=${frequency}:duration=${duration}`, '-f', 'wav', 'pipe:1'], { maxBuffer: 5 * 1024 * 1024 });
+    return `data:audio/wav;base64,${wav.toString('base64')}`;
+  };
+  const vocal = tone(220, 21);
+  const guide = tone(330, 21);
+  const accompaniment = tone(110, 21);
+  const mix = await renderShortVoiceSong(vocal, guide, accompaniment);
+  assert.equal(mix.vocal, vocal);
+  assert.equal(mix.duration, 21);
+  assert.match(mix.master, /^data:audio\/mpeg;base64,/);
+  const mp3 = Buffer.from(mix.master.split(',')[1], 'base64');
+  const decoded = execFileSync(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-f', 'mp3', '-i', 'pipe:0',
+    '-ac', '1', '-ar', '44100', '-f', 's16le', 'pipe:1'], { input: mp3, maxBuffer: 5 * 1024 * 1024 });
+  assert.ok(Math.abs(decoded.length / 88200 - 21) < 0.08);
+  await assert.rejects(renderShortVoiceSong(tone(220, 6), guide, accompaniment), /did not retain/);
 });

@@ -14,7 +14,7 @@ function release(session) {
   session.stream?.getTracks().forEach(track => track.stop());
 }
 
-export default function VoiceSampleRecorder({ disabled, onFile, onError, onActiveChange }) {
+export default function VoiceSampleRecorder({ disabled, onFile, onError, onActiveChange, minSeconds = MIN_SECONDS, maxSeconds = MAX_SECONDS }) {
   const active = useRef(null);
   const [state, setState] = useState('idle');
   const [seconds, setSeconds] = useState(0);
@@ -79,7 +79,7 @@ export default function VoiceSampleRecorder({ disabled, onFile, onError, onActiv
       session.timer = setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 250);
       session.limit = setTimeout(() => {
         if (recorder.state === 'recording') recorder.stop();
-      }, MAX_SECONDS * 1000);
+      }, maxSeconds * 1000);
     } catch (error) {
       if (!finish()) return;
       onError(error.name === 'NotAllowedError'
@@ -91,13 +91,13 @@ export default function VoiceSampleRecorder({ disabled, onFile, onError, onActiv
   if (!supported) return <p>Microphone recording is unavailable here. Upload a recording instead.</p>;
   return <div className="voice-sample-recorder">
     {state === 'recording'
-      ? <button type="button" disabled={seconds < MIN_SECONDS} onClick={() => {
+      ? <button type="button" disabled={seconds < minSeconds} onClick={() => {
           if (active.current?.recorder?.state === 'recording') active.current.recorder.stop();
         }}>Stop recording</button>
       : <button type="button" onClick={record} disabled={disabled || state === 'asking'}>
           {state === 'asking' ? 'Waiting for microphone…' : 'Record sample'}
         </button>}
-    {state === 'recording' && <span role="timer" aria-label="Recording duration">{seconds} / {MAX_SECONDS} sec</span>}
+    {state === 'recording' && <span role="timer" aria-label="Recording duration">{seconds} / {maxSeconds} sec</span>}
     {state !== 'idle' && <button type="button" onClick={cancel}>Cancel recording</button>}
   </div>;
 }

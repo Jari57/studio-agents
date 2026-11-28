@@ -1,6 +1,6 @@
 # Backend runtime is hosted on Railway, but Vercel's release gate installs and
 # tests the backend before it publishes the frontend. Keep the backend source
-# intact so its hardening scripts, tests, and service contracts are available.
+# intact so its release checks, tests, and service contracts are available.
 
 # Infrastructure and local artifacts
 /scripts/*

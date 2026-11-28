@@ -40,7 +40,7 @@ async function readOwnedAudio(db, bucket, uid, selector) {
   return { asset, bytes, sha256: createHash('sha256').update(bytes).digest('hex') };
 }
 
-function pcmQuality(pcm) {
+function pcmQuality(pcm, { shortVoice = false } = {}) {
   const samples = Math.floor(pcm.length / 2);
   if (!samples) throw referenceError('No decodable audio was found');
   let energy = 0; let clipped = 0; let audible = 0;
@@ -54,17 +54,21 @@ function pcmQuality(pcm) {
   const rmsDb = 20 * Math.log10(Math.sqrt(energy / samples) || 1e-12);
   const clippedFraction = clipped / samples;
   const audibleFraction = audible / samples;
-  if (duration <= 15) throw referenceError('The chosen excerpt needs more than 15 seconds of decodable audio');
+  if (shortVoice ? duration < 6 : duration <= 15) throw referenceError(shortVoice
+    ? 'Record at least 6 seconds of clear voice audio' : 'The chosen excerpt needs more than 15 seconds of decodable audio');
   if (rmsDb < -45 || audibleFraction < 0.03) throw referenceError('This excerpt is mostly silent or too quiet. Choose clear, audible singing');
   if (clippedFraction > 0.02) throw referenceError('This excerpt is heavily clipped. Choose a cleaner recording');
   return { duration, rmsDb, clippedFraction, audibleFraction,
     singerCount: 'unverified', identity: 'requires artist listening approval' };
 }
 
-async function prepareReferenceAudio(bytes, { startSeconds = 0, durationSeconds = 30 } = {}) {
+async function prepareReferenceAudio(bytes, { startSeconds = 0, durationSeconds = 30, shortVoice = false } = {}) {
   if (!Buffer.isBuffer(bytes) || !bytes.length || bytes.length > MAX_SOURCE_BYTES) throw referenceError('Use a valid audio file no larger than 15MB');
   const start = Number(startSeconds); const duration = Number(durationSeconds);
-  if (!Number.isFinite(start) || start < 0 || start > 1200 || !Number.isFinite(duration) || duration < 16 || duration > 45) throw referenceError('Choose a 16–45 second excerpt with a valid start time');
+  if (!Number.isFinite(start) || start < 0 || start > 1200 || !Number.isFinite(duration) ||
+    duration < (shortVoice ? 6 : 16) || duration > (shortVoice ? 12 : 45)) {
+    throw referenceError(shortVoice ? 'Choose a voice sample between 6 and 12 seconds' : 'Choose a 16–45 second excerpt with a valid start time');
+  }
   const args = ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-ss', String(start), '-t', String(duration), '-vn', '-ac', '1', '-ar', '44100', '-f', 's16le', 'pipe:1'];
   const pcm = await new Promise((resolve, reject) => {
     const child = execFile(ffmpeg, args, { encoding: 'buffer', timeout: 60000, maxBuffer: 6 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
@@ -74,7 +78,7 @@ async function prepareReferenceAudio(bytes, { startSeconds = 0, durationSeconds 
     child.stdin.on('error', () => {});
     child.stdin.end(bytes);
   });
-  const quality = pcmQuality(pcm);
+  const quality = pcmQuality(pcm, { shortVoice });
   const header = Buffer.alloc(44);
   header.write('RIFF', 0); header.writeUInt32LE(pcm.length + 36, 4); header.write('WAVEfmt ', 8);
   header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);

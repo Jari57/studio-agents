@@ -30,7 +30,7 @@ const context = {
   fetchWithTimeout: (url, options, timeoutMs) => fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) }),
 };
 vm.runInNewContext(definitionContext.helper, context);
-const vocalUrl = await separateVocal(songUrl, (model, input, operation) => context.runReplicateWithRateLimitRetry(null, model, { input }, operation));
+const vocalUrl = await separateVocal(songUrl, context.runReplicateWithRateLimitRetry);
 const audioResponse = await fetch(vocalUrl, { signal: AbortSignal.timeout(30000) });
 if (!audioResponse.ok) throw new Error(`Vocal download returned HTTP ${audioResponse.status}`);
 const bytes = Buffer.from(await audioResponse.arrayBuffer());

@@ -4,6 +4,31 @@ const SONG_MODEL = 'minimax/music-2.6';
 const STEM_MODEL = 'cjwbw/demucs:25a173108cff36ef9f80f854c162d01df9e6528be175794b81158fa03836d953';
 const { latinGenreProfile } = require('./genreDirection');
 
+function shortVoiceModel(env = process.env) {
+  const version = env.STUDIO_SEED_VC_MODEL?.trim();
+  return (env.REPLICATE_API_KEY || env.REPLICATE_API_TOKEN) &&
+    /^[\w-]+\/[\w-]+:[a-f\d]{64}$/i.test(version || '') ? version : null;
+}
+
+function shortVoiceModelFor(uid, env = process.env) {
+  if (!uid) return null;
+  const pilotUids = (env.STUDIO_SHORT_VOICE_PILOT_UIDS || '').split(',').map(value => value.trim());
+  return env.STUDIO_SHORT_VOICE_PUBLIC === 'true' || pilotUids.includes(uid) ? shortVoiceModel(env) : null;
+}
+
+async function verifyShortVoiceModel(model, token, fetchVersion) {
+  const [name, version] = model.split(':');
+  const response = await fetchVersion(`https://api.replicate.com/v1/models/${name}/versions/${version}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const metadata = response.ok ? await response.json() : null;
+  const schema = metadata?.openapi_schema?.components?.schemas;
+  const input = schema?.Input?.properties;
+  if (metadata?.id !== version || !input?.audio || !input?.voice_sample || !input?.pitch_shift || !schema?.Output?.properties?.vocals) {
+    throw new Error('Configured singing converter is unavailable or incompatible');
+  }
+}
+
 function outputUrl(value) {
   const output = Array.isArray(value) ? value[0] : value;
   const raw = typeof output === 'string' ? output : typeof output?.url === 'function' ? String(output.url()) : output?.url;
@@ -38,7 +63,7 @@ async function separateVocal(audio, run, emit = () => {}) {
   return (await separateSongStems(audio, run, emit)).vocalUrl;
 }
 
-async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, duration, bpm, musicalDirection, mood, songStructure }, run, emit = () => {}) {
+async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, duration, bpm, musicalDirection, mood, songStructure, soloLead = false }, run, emit = () => {}) {
   if (typeof lyrics !== 'string' || !lyrics.trim() || lyrics.length > 3500) {
     const error = new Error('Musical vocals require 1–3500 characters of lyrics. Shorten the lyrics and retry.');
     error.status = 422;
@@ -46,11 +71,11 @@ async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, 
   }
   const tempo = Number(bpm);
   const latinProfile = latinGenreProfile(genre);
-  const direction = [genre, style, rapStyle, mood, songStructure,
+  const direction = [genre, soloLead ? 'One clear solo lead. Keep the guide vocal free of overlapping singers, vocal doubles, and sung harmonies.' : style, rapStyle, mood, songStructure,
     `Language: ${language || 'English'}`,
     Number.isFinite(tempo) && tempo >= 40 && tempo <= 240 ? `${tempo} BPM` : '',
-    `Create one complete, coherent song performance. Make the lead vocal the primary focus: clearly intelligible, present, melodic, rhythmically locked to the instrumental, and emotionally performed. Use supportive harmonies that never mask the lead. Keep the instrumental beneath the vocal with space in the midrange. Original vocalist, melodic or rhythmic delivery appropriate to the genre, and an arrangement written around the supplied lyrics. Perform the supplied lyrics; no spoken introduction. Target approximately ${duration || 120} seconds.`,
-    latinProfile ? `${latinProfile.instrumental}. Vocal arrangement: ${latinProfile.vocal}` : '',
+    `Create one complete, coherent song performance. Make the lead vocal the primary focus: clearly intelligible, present, melodic, rhythmically locked to the instrumental, and emotionally performed. ${soloLead ? '' : 'Use supportive harmonies that never mask the lead. '}Keep the instrumental beneath the vocal with space in the midrange. Original vocalist, melodic or rhythmic delivery appropriate to the genre, and an arrangement written around the supplied lyrics. Perform the supplied lyrics; no spoken introduction. Target approximately ${duration || 120} seconds.`,
+    latinProfile ? `${latinProfile.instrumental}${soloLead ? '' : `. Vocal arrangement: ${latinProfile.vocal}`}` : '',
     typeof musicalDirection === 'string' ? musicalDirection.trim() : '',
   ].filter(Boolean).join('. ').slice(0, 2000);
   emit('generating-musical-performance');
@@ -74,4 +99,25 @@ async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, 
   };
 }
 
-module.exports = { SONG_MODEL, STEM_MODEL, generateMusicalVocal, separateSongStems, separateVocal };
+async function generateShortVoiceSong(settings, { model, voiceSample, run, render, emit = () => {} }) {
+  const guide = await generateMusicalVocal({ ...settings, soloLead: true }, run, emit);
+  emit('performing-in-your-voice');
+  try {
+    const converted = await run(model, {
+      audio: guide.audioUrl, voice_sample: voiceSample, pitch_shift: 0,
+    }, 'Singing voice conversion');
+    const vocalUrl = outputUrl(converted?.vocals);
+    if ([guide.audioUrl, guide.instrumentalUrl, guide.songUrl, voiceSample].includes(vocalUrl)) {
+      throw new Error('The conversion did not return a new vocal');
+    }
+    emit('mixing-your-performance');
+    const { vocal, master, duration } = await render(vocalUrl, guide.audioUrl, guide.instrumentalUrl);
+    return { audioUrl: vocal, instrumentalUrl: guide.instrumentalUrl, songUrl: master,
+      provider: 'minimax-seed-vc', duration };
+  } catch (error) {
+    error.stage = 'voice-conversion';
+    throw error;
+  }
+}
+
+module.exports = { SONG_MODEL, STEM_MODEL, generateMusicalVocal, separateSongStems, separateVocal, shortVoiceModelFor, verifyShortVoiceModel, generateShortVoiceSong };
