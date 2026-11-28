@@ -4517,7 +4517,7 @@ app.post('/api/generate', verifyFirebaseToken, requireAuthOrFreeLimit, checkCred
 
   } catch (error) {
     const msg = error && error.message ? error.message : String(error);
-    const statusCode = error?.response?.status || error?.status || (msg.includes('429') ? 429 : 500);
+    const statusCode = providerStatus(error) || 500;
     
     logger.error('Generation error', { 
       error: msg,
@@ -4525,6 +4525,15 @@ app.post('/api/generate', verifyFirebaseToken, requireAuthOrFreeLimit, checkCred
       ip: req.ip,
       stack: error?.stack
     });
+
+    if (statusCode === 402) {
+      return res.status(503).json({
+        error: 'Text generation is temporarily unavailable',
+        details: 'Our text provider needs account attention. Your StudioAgents credits were not charged. Please try again later.',
+        code: 'TEXT_PROVIDER_BILLING_UNAVAILABLE',
+        isSystemCreditIssue: true,
+      });
+    }
 
     // Handle quota / rate limit explicitly so the frontend can show a clear message
     if (statusCode === 429) {

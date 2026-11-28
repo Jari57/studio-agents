@@ -2,10 +2,45 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
 const {
   isTransientProviderError,
+  providerStatus,
   runWithProviderRetry,
 } = require('../services/providerReliability');
+
+test('text route reports upstream billing as a service outage without retry or private details', async () => {
+  const source = readFileSync(join(__dirname, '..', 'server.js'), 'utf8');
+  const start = source.indexOf("app.post('/api/generate',");
+  const end = source.indexOf("app.post('/api/orchestrate',", start);
+  let handler;
+  let calls = 0;
+  runInNewContext(source.slice(start, end), {
+    app: { post: (...args) => { handler = args.at(-1); } },
+    verifyFirebaseToken() {}, requireAuthOrFreeLimit() {}, generationLimiter() {}, checkCreditsFor: () => () => {},
+    logger: { info() {}, warn() {}, error() {} },
+    sanitizeInput: value => value, validatePromptSafety: () => ({ safe: true }),
+    TEXT_AGENT_SYSTEM_INSTRUCTIONS: {}, GEMINI_SAFETY_SETTINGS: [], DEPRECATED_MODEL_MAP: {},
+    process: { env: {} }, apiKey: 'fixture', providerStatus, isTransientProviderError, runWithProviderRetry,
+    genAI: { getGenerativeModel: () => ({ generateContent: async () => {
+      calls++;
+      throw Object.assign(new Error('Private upstream billing details'), { status: 402 });
+    } }) },
+  });
+  let status;
+  let payload;
+  await handler({ body: { prompt: 'Write an original chorus' } }, {
+    status(value) { status = value; return this; },
+    json(value) { payload = value; },
+  });
+  assert.equal(calls, 1);
+  assert.equal(status, 503);
+  assert.equal(payload.code, 'TEXT_PROVIDER_BILLING_UNAVAILABLE');
+  assert.equal(payload.isSystemCreditIssue, true);
+  assert.doesNotMatch(JSON.stringify(payload), /Private upstream billing details/);
+});
 
 test('provider retries honor Retry-After and recover from HTTP 429', async () => {
   let calls = 0;

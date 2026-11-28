@@ -7,6 +7,7 @@ const requestTimeoutMs = 150_000;
 const routeWaitMs = 20 * 60_000;
 const includeMedia = process.env.STUDIO_CANARY_MEDIA === '1';
 const includeSong = process.env.STUDIO_CANARY_SONG === '1';
+const accountOnly = process.env.STUDIO_CANARY_ACCOUNT_ONLY === '1';
 const firebaseKeyPattern = /^AIza[0-9A-Za-z_-]{30,}$/;
 
 function resolveFirebaseApiKey() {
@@ -167,6 +168,29 @@ async function main() {
   const evidence = [
     { check: 'firebase-config', status: 'pass', source: firebaseConfig.source },
   ];
+  function report() {
+    console.log(JSON.stringify({
+      ok: true, baseUrl, accountOnly, includeMedia: !accountOnly && includeMedia, includeSong: !accountOnly && includeSong,
+      checkedAt: new Date().toISOString(), durationMs: Date.now() - startedAt, evidence,
+    }, null, 2));
+  }
+
+  async function verifyDeletion() {
+    const deletion = await api('/api/user/account', idToken, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirmation: 'DELETE' }),
+    });
+    assert(deletion.response.status === 200, `Complete account deletion returned ${deletion.response.status}: ${deletion.text.slice(0, 300)}`);
+    assert(deletion.payload?.deleted === true, 'Account deletion did not confirm deletion');
+    backendDeleted = true;
+    evidence.push({ check: 'complete-account-deletion', status: 'pass' });
+
+    const lookup = await firebaseRequest('lookup', { idToken });
+    assert(lookup.response.status === 400, `Deleted Firebase identity still resolved with status ${lookup.response.status}`);
+    const lookupError = String(lookup.payload?.error?.message || lookup.text || '');
+    assert(/USER_NOT_FOUND|INVALID_ID_TOKEN|TOKEN_EXPIRED|USER_DISABLED/i.test(lookupError), `Unexpected post-deletion identity response: ${lookupError.slice(0, 200)}`);
+    evidence.push({ check: 'identity-no-longer-resolves', status: 'pass' });
+  }
 
   await waitForAccountDeletionRoute();
   evidence.push({ check: 'account-deletion-route', status: 'ready' });
@@ -185,6 +209,11 @@ async function main() {
     const startingCredits = await getCredits(idToken);
     assert(startingCredits >= 1, `Canary account started with ${startingCredits} credits`);
     evidence.push({ check: 'starting-credit-balance', credits: startingCredits });
+    if (accountOnly) {
+      await verifyDeletion();
+      report();
+      return;
+    }
 
     const generationKey = `canary-text-${nonce}`;
     const generationBody = JSON.stringify({
@@ -338,32 +367,14 @@ async function main() {
     assert(canaryTransactions.length >= 3, `Expected reserve/consume/refund evidence; found ${canaryTransactions.length} records`);
     evidence.push({ check: 'durable-credit-history', records: canaryTransactions.length });
 
-    const deletion = await api('/api/user/account', idToken, {
-      method: 'DELETE',
-      body: JSON.stringify({ confirmation: 'DELETE' }),
-    });
-    assert(deletion.response.status === 200, `Complete account deletion returned ${deletion.response.status}: ${deletion.text.slice(0, 300)}`);
-    assert(deletion.payload?.deleted === true, 'Account deletion did not confirm deletion');
-    backendDeleted = true;
-    evidence.push({ check: 'complete-account-deletion', status: 'pass' });
-
-    const lookup = await firebaseRequest('lookup', { idToken });
-    assert(lookup.response.status === 400, `Deleted Firebase identity still resolved with status ${lookup.response.status}`);
-    const lookupError = String(lookup.payload?.error?.message || lookup.text || '');
-    assert(/USER_NOT_FOUND|INVALID_ID_TOKEN|TOKEN_EXPIRED|USER_DISABLED/i.test(lookupError), `Unexpected post-deletion identity response: ${lookupError.slice(0, 200)}`);
-    evidence.push({ check: 'identity-no-longer-resolves', status: 'pass' });
-
-    console.log(JSON.stringify({
-      ok: true,
-      baseUrl,
-      includeMedia,
-      includeSong,
-      checkedAt: new Date().toISOString(),
-      durationMs: Date.now() - startedAt,
-      evidence,
-    }, null, 2));
+    await verifyDeletion();
+    report();
   } finally {
-    if (!backendDeleted) await deleteFirebaseIdentityFallback(idToken);
+    if (idToken && !backendDeleted) {
+      await verifyDeletion().catch(async () => {
+        if (!backendDeleted) await deleteFirebaseIdentityFallback(idToken);
+      });
+    }
   }
 }
 
