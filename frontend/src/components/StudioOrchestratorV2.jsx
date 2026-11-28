@@ -2243,7 +2243,8 @@ export default function StudioOrchestratorV2({
   projects = [],
   onSwitchProject = null,
   userPlan = 'Free',
-  creatorMode = 'artist'
+  creatorMode = 'artist',
+  vocalEntry = null,
 }) {
   const [storageOwner] = useState(() => auth?.currentUser?.uid || null);
   const localStorage = useMemo(() => accountStorage(window.localStorage, storageOwner, () => auth?.currentUser?.uid), [storageOwner]);
@@ -2254,7 +2255,7 @@ export default function StudioOrchestratorV2({
   // ═══════════════════════════════════════════════════════════════════════════════
   // STATE MANAGEMENT
   // ═══════════════════════════════════════════════════════════════════════════════
-  const [songIdea, setSongIdea] = useState(existingProject?.name || '');
+  const [songIdea, setSongIdea] = useState(existingProject?.name || vocalEntry?.brief || '');
   const [language, setLanguage] = useState(existingProject?.language || 'English');
   const [style, setStyle] = useState(existingProject?.style || 'Modern Hip-Hop');
   const [duration, setDuration] = useState(existingProject?.duration || 120);
@@ -2318,10 +2319,10 @@ export default function StudioOrchestratorV2({
   const [projectName, setProjectName] = useState('');
   const [showCreateProject, setShowCreateProject] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const [voiceStyle, setVoiceStyle] = useState('rapper'); // For AI vocal generation (rapper, singer, etc)
+  const [voiceStyle, setVoiceStyle] = useState(vocalEntry ? 'cloned' : 'rapper');
   // Start with an available singing path. Personal voice remains opt-in and
   // consent-gated after the artist creates or selects their private clone.
-  const [voiceSource, setVoiceSource] = useState('studio'); // 'personal' | 'studio'
+  const [voiceSource, setVoiceSource] = useState(vocalEntry ? 'personal' : 'studio');
   const [vocalQuality, setVocalQuality] = useState('premium'); // 'standard' or 'premium'
   const [outputFormat, setOutputFormat] = useState('music'); // music, social, podcast, tv (Righteous Quality)
   const [rapStyle, setRapStyle] = useState('aggressive'); // Rap delivery style
@@ -2726,7 +2727,7 @@ export default function StudioOrchestratorV2({
     if (!Object.values(productionConfig.selectedAgents).some(Boolean)) {
       setExpandedSections(prev => ({ ...prev, agentSelection: true }));
     }
-    setSongIdea(existingProject?.songIdea || existingProject?.name || '');
+    setSongIdea(existingProject?.songIdea || existingProject?.name || vocalEntry?.brief || '');
     setLanguage(existingProject?.language || 'English');
     setStyle(existingProject?.style || 'Modern Hip-Hop');
     setDuration(existingProject?.duration || 120);
@@ -2738,7 +2739,9 @@ export default function StudioOrchestratorV2({
     
     // Restore new project metadata
     setReferenceSongUrl(existingProject?.referenceSongUrl || null);
-    const restoredSession = songSessionState(existingProject?.songSession || { referenceSongUrl: existingProject?.referenceSongUrl });
+    const restoredSession = songSessionState(existingProject?.songSession || (vocalEntry && !existingProject
+      ? { voiceSource: 'personal', voiceStyle: 'cloned' }
+      : { referenceSongUrl: existingProject?.referenceSongUrl }));
     setSongReferences(restoredSession.references);
     setReferenceSongUrl(restoredSession.referenceSongUrl);
     setPersonalReferenceId(restoredSession.personalReferenceId);
@@ -3483,15 +3486,18 @@ export default function StudioOrchestratorV2({
     });
     if ((voiceSource === 'personal' || voiceStyle === 'cloned') && productionScope(requestedAgents, includeVocals).vocals
       && !(resumeJob && mediaUrlsRef.current.vocals) && requestedVoiceSelection.blocked) {
-      setShowAssets(true);
+      if (outputFormat === 'music') openSongVoiceSettings();
+      else setShowAssets(true);
       toast.error(requestedVoiceStatus.detail, { id: 'orch-voice-required' });
       return;
     }
 
     // Track whether we're starting fresh (state was cleared)
     if (voiceSource === 'personal' && outputFormat === 'music' && productionScope(requestedAgents, includeVocals).vocals
+      && !(resumeJob && mediaUrlsRef.current.vocals)
       && (!personalLyricsExcerpt.trim() || personalLyricsExcerpt.trim().length > 400)) {
-      toast.error('Choose the exact 1–400 character verse or hook in Voice & optional references before starting.');
+      openSongVoiceSettings();
+      toast.error('Add a verse or hook of 1–400 characters under Lyrics for this take.');
       return;
     }
     let freshGeneration = false;
@@ -6900,7 +6906,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             </button>
           </div>
 
-          {outputFormat === 'music' && <SongReferencesPanel backendUrl={BACKEND_URL} getHeaders={getHeaders}
+          {outputFormat === 'music' && <SongReferencesPanel backendUrl={BACKEND_URL} getHeaders={getHeaders} initiallyOpen={Boolean(vocalEntry)}
             currentUid={() => auth.currentUser?.uid} accountId={auth.currentUser?.uid}
             references={songReferences.length ? songReferences : referenceSongUrl ? [{ url: referenceSongUrl, name: 'Saved song reference' }] : []}
             onReferencesChange={items => { setSongReferences(items); setReferenceSongUrl(items[0]?.url || null); }}
@@ -7009,18 +7015,20 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 ) : (
                   <>
                     <Sparkles size={18} />
-                    <span>{quickOutcome === 'full-package' ? (creatorMode === 'creator' ? 'Create Full Project' : 'Create Full Package') : quickOutcome === 'song-draft' ? 'Create Draft' : 'Create Song'}</span>
+                    <span>{quickOutcome === 'song-draft' ? 'Create Draft'
+                      : voiceSource === 'personal' ? (quickOutcome === 'full-package' ? 'Create package with vocal take' : 'Create vocal take')
+                      : quickOutcome === 'full-package' ? (creatorMode === 'creator' ? 'Create Full Project' : 'Create Full Package') : 'Create Song'}</span>
                   </>
                 )}
               </button>
               <p className="quick-song-explanation">
                 Lyrics: {quickBriefSettings.language || language}{quickBriefSettings.language ? ' (from your brief)' : ''}.{' '}
-                {quickOutcome !== 'song-draft' && <>Target: approximately {quickBriefSettings.duration || GENRE_PRESETS[quickGenre]?.duration || duration} seconds; performance length may vary.{' '}</>}
+                {quickOutcome !== 'song-draft' && voiceSource !== 'personal' && <>Target: approximately {quickBriefSettings.duration || GENRE_PRESETS[quickGenre]?.duration || duration} seconds; performance length may vary.{' '}</>}
                 {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre)?.hint && <>
                   {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre).hint} Tempo and lyric language are adjustable in Advanced.{' '}
                 </>}
                 {voiceSource === 'personal'
-                  ? 'Personal voice selected. Your authorized sample stays private; review the supported audition length before creating.'
+                  ? 'My voice creates a short musical take of up to about a minute.'
                   : 'The studio performer creates a vocal with matching music. Choose your performer in Song voice & references.'}
               </p>
             </div>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import VoiceSampleRecorder from './VoiceSampleRecorder';
 
 const performerStyles = [
   ['singer', 'Original melodic singer'], ['rapper', 'Deep, commanding rapper'],
@@ -15,11 +16,15 @@ function referenceLabel(item, index) {
   return `${item.name || 'Singing reference'} · ${[...details, `#${index + 1}`].join(' · ')}`;
 }
 
-export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid, accountId, references, onReferencesChange,
+export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid, accountId, references, onReferencesChange, initiallyOpen = false,
   voiceSource, onVoiceSourceChange, voiceStyle, onVoiceStyleChange, personalReferenceId, onPersonalReferenceChange, onLibraryChange, lyricsExcerpt, onLyricsExcerptChange }) {
   const [library, setLibrary] = useState([]);
   const [file, setFile] = useState(null);
-  const [sourceKind, setSourceKind] = useState('song');
+  const [panelOpen, setPanelOpen] = useState(initiallyOpen);
+  const [sourceKind, setSourceKind] = useState('isolated-vocal');
+  const [sampleUrl, setSampleUrl] = useState('');
+  const [recording, setRecording] = useState(false);
+  const [showNewSample, setShowNewSample] = useState(false);
   const [start, setStart] = useState(0);
   const [length, setLength] = useState(30);
   const [consent, setConsent] = useState(false);
@@ -28,6 +33,8 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const pending = useRef(false);
+  const uploadedSample = useRef(null);
+  const samplePreview = useRef('');
   const lifecycle = useRef(0);
   const callbackRef = useRef(onLibraryChange);
   callbackRef.current = onLibraryChange;
@@ -42,7 +49,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
       method: body === undefined ? 'GET' : 'POST', headers,
       ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(300000),
     });
-    const result = await response.json();
+    const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || 'The reference could not be saved. Retry.');
     if (authRef.current.currentUid() !== owner) throw new Error('Your account changed; the previous account’s result was not opened.');
     return result;
@@ -52,6 +59,8 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     const generations = lifecycle;
     const generation = ++generations.current;
     setLibrary([]); setPrepared(null); setFile(null); setConsent(false); setListened(false); setError(''); setBusy('');
+    setShowNewSample(false); setRecording(false); setSampleUrl('');
+    uploadedSample.current = null;
     callbackRef.current({ references: [], ownerUid: accountId, status: accountId ? 'checking' : 'idle' });
     if (accountId) request('/api/v2/singing-references').then(result => {
       if (lifecycle.current !== generation) return;
@@ -61,7 +70,11 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
       if (lifecycle.current !== generation) return;
       setError(e.message); callbackRef.current({ references: [], ownerUid: accountId, status: 'error' });
     });
-    return () => { generations.current++; };
+    return () => {
+      generations.current++;
+      if (samplePreview.current) URL.revokeObjectURL(samplePreview.current);
+      samplePreview.current = '';
+    };
   }, [accountId, request]); // Authentication changes invalidate every pending result.
 
   async function work(label, action) {
@@ -99,13 +112,23 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
       if (!consent) throw new Error('Confirm ownership or the singer’s explicit permission first.');
       if (!file) throw new Error('Choose a singing recording.');
       if (!Number.isFinite(Number(start)) || Number(start) < 0 || Number(length) < 16 || Number(length) > 45) throw new Error('Choose a valid start and a 16–45 second excerpt.');
-      const asset = await upload(file);
-      if (!isCurrent()) return;
+      let asset = uploadedSample.current?.file === file ? uploadedSample.current.asset : null;
+      if (!asset) {
+        asset = await upload(file);
+        if (!isCurrent()) return;
+        uploadedSample.current = { file, asset };
+      }
       const result = await request('/api/v2/singing-references/prepare', { assetId: asset.assetId, sourceKind, startSeconds: Number(start), durationSeconds: Number(length), consentConfirmed: true, name: file.name });
       if (isCurrent()) {
         setLibrary(items => [result.reference, ...items.filter(item => item.id !== result.reference.id)]);
         setPrepared(result.reference);
         setListened(false);
+        setFile(null);
+        URL.revokeObjectURL(samplePreview.current);
+        samplePreview.current = '';
+        setSampleUrl('');
+        setShowNewSample(false);
+        uploadedSample.current = null;
       }
     });
   }
@@ -120,46 +143,83 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     });
   }
 
+  function selectSample(audioFile) {
+    if (samplePreview.current) URL.revokeObjectURL(samplePreview.current);
+    samplePreview.current = URL.createObjectURL(audioFile);
+    setFile(audioFile); setSampleUrl(samplePreview.current); setError(''); setConsent(false);
+    setPrepared(null); setListened(false);
+    setStart(0); setLength(30);
+    setSourceKind('isolated-vocal');
+    uploadedSample.current = null;
+  }
+
   const pendingReviews = library.filter(item => item.status === 'needs-listening-review');
-  return <details id="song-voice-settings" className="song-references-panel">
-    <summary>Song voice &amp; references <span>{voiceSource === 'personal' ? 'My voice audition' : 'Studio performer'} · {references.length} style references</span></summary>
+  const readyReferences = library.filter(item => item.status === 'ready');
+  const selectedReference = readyReferences.find(item => item.id === personalReferenceId);
+  const addingSample = showNewSample || (!prepared && !readyReferences.length && !pendingReviews.length);
+  const locked = Boolean(busy || recording);
+  return <details id="song-voice-settings" className="song-references-panel" open={panelOpen} onToggle={event => {
+    if (event.target !== event.currentTarget) return;
+    setPanelOpen(event.currentTarget.open);
+    if (!event.currentTarget.open) setRecording(false);
+  }}>
+    <summary>Song voice &amp; references <span>{voiceSource === 'personal' ? selectedReference ? 'My voice sample ready' : 'Add my voice' : 'Studio performer'}</span></summary>
     <div className="song-references-content">
-      <label>Vocal identity<select value={voiceSource} disabled={!!busy} onChange={e => onVoiceSourceChange(e.target.value)}>
-        <option value="studio">Studio performer — no sample needed</option><option value="personal">My voice audition</option>
+      <label>Vocal identity<select value={voiceSource} disabled={locked} onChange={e => onVoiceSourceChange(e.target.value)}>
+        <option value="studio">Studio performer</option><option value="personal">My voice</option>
       </select></label>
       {voiceSource === 'studio' && <label>Performer style<select value={performerStyles.some(([key]) => key === voiceStyle) ? voiceStyle : 'singer'} disabled={!!busy} onChange={event => onVoiceStyleChange(event.target.value)}>
         {performerStyles.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select></label>}
-      <p>To mix a vocal you already recorded, use Upload in Project Studio.</p>
-      <p>Style references guide musical qualities, not voice identity. Remove them at any time; original uploads stay in your private library.</p>
-      <ul>{references.map((item, i) => <li key={item.assetId || item.url}><span>{item.name || `Reference ${i + 1}`}</span><button type="button" disabled={!!busy} aria-label={`Remove ${item.name || `reference ${i + 1}`}`} onClick={() => onReferencesChange(references.filter((_, index) => index !== i))}>Remove</button></li>)}</ul>
-      <label>Add style reference (up to 3)<input type="file" accept="audio/*" disabled={!!busy || references.length >= 3} onChange={addReference} /></label>
       {voiceSource === 'personal' && <section aria-label="Personal singing reference">
-        <p>Personal voice is a short musical audition, not a guaranteed clone or a full-length song. Your original file is preserved. For a song sample, we isolate its vocal excerpt first.</p>
-        <label>Approved singing reference<select value={personalReferenceId || ''} disabled={!!busy} onChange={e => onPersonalReferenceChange(library.find(item => item.id === e.target.value) || null)}>
-          <option value="">Choose or prepare a reference</option>{library.filter(item => item.status === 'ready').map((item, index) => <option key={item.id} value={item.id}>{referenceLabel(item, index)}</option>)}
-        </select></label>
-        <label>Lyrics for this audition (1–400 characters)<textarea value={lyricsExcerpt} onChange={e => onLyricsExcerptChange(e.target.value)} rows={4} aria-describedby="personal-lyrics-capacity" /></label>
-        <p id="personal-lyrics-capacity">{lyricsExcerpt.length}/400 characters. Choose the exact verse or hook to perform. We will not truncate or repeat it.</p>
-        <details><summary>Prepare a new singing reference</summary>
-          <label>Recording<input type="file" accept="audio/*" disabled={!!busy} onChange={e => { setFile(e.target.files?.[0] || null); setPrepared(null); setListened(false); setConsent(false); }} /></label>
-          <label>Recording contains<select value={sourceKind} onChange={e => { setSourceKind(e.target.value); setPrepared(null); setListened(false); }} disabled={!!busy}><option value="song">Song with one singer and instruments</option><option value="isolated-vocal">Only the singer’s vocal</option></select></label>
-          <div className="song-reference-excerpt"><label>Start (seconds)<input type="number" min="0" max="1200" value={start} onChange={e => { setStart(e.target.value); setPrepared(null); setListened(false); }} disabled={!!busy} /></label><label>Length (seconds)<input type="number" min="16" max="45" value={length} onChange={e => { setLength(e.target.value); setPrepared(null); setListened(false); }} disabled={!!busy} /></label></div>
-          <label className="song-reference-confirm"><input type="checkbox" checked={consent} onChange={e => { setConsent(e.target.checked); if (!e.target.checked) { setPrepared(null); setListened(false); } }} disabled={!!busy} />I own this singing voice or have the singer’s explicit permission to clone it.</label>
-          <button type="button" onClick={prepare} disabled={!!busy || !file || !consent}>Prepare audition</button>
-        </details>
-        {pendingReviews.length > 0 && <label>Resume listening review<select value={prepared?.id || ''} disabled={!!busy} onChange={event => {
+        <p>Use one recording for short sung or rapped takes, up to about a minute. Sing or rap a verse for a stronger musical reference.</p>
+        {!accountId && <p>Sign in to record, upload, or reuse a voice sample.</p>}
+        {readyReferences.length > 0 && <label>Approved singing reference<select value={personalReferenceId || ''} disabled={locked} onChange={e => onPersonalReferenceChange(readyReferences.find(item => item.id === e.target.value) || null)}>
+          <option value="">Choose a saved sample</option>{readyReferences.map((item, index) => <option key={item.id} value={item.id}>{referenceLabel(item, index)}</option>)}
+        </select></label>}
+        {accountId && !addingSample && !prepared && <button type="button" disabled={locked} onClick={() => setShowNewSample(true)}>Add a new sample</button>}
+        {accountId && addingSample && <div className="song-reference-audition">
+          <strong>Record or upload a voice sample</strong>
+          <p>Use 16–30 seconds of one clear voice in a quiet room. Recording stays on this device until you prepare it.</p>
+          {panelOpen && <VoiceSampleRecorder key={accountId} disabled={!!busy} onFile={selectSample} onError={setError} onActiveChange={setRecording} />}
+          <label>Upload a recording<input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.flac" disabled={locked} onChange={e => {
+            const audio = e.target.files?.[0];
+            e.target.value = '';
+            if (audio) selectSample(audio);
+          }} /></label>
+          {file && <>
+            <audio controls src={sampleUrl || undefined} preload="metadata" aria-label="Listen to your recording" />
+            <details><summary>Recording options</summary>
+              <label>Recording contains<select value={sourceKind} onChange={e => { setSourceKind(e.target.value); setConsent(false); }} disabled={locked}><option value="isolated-vocal">Voice only</option><option value="song">One vocalist with instruments</option></select></label>
+              <div className="song-reference-excerpt"><label>Start (seconds)<input type="number" min="0" max="1200" value={start} onChange={e => setStart(e.target.value)} disabled={locked} /></label><label>Length (seconds)<input type="number" min="16" max="45" value={length} onChange={e => setLength(e.target.value)} disabled={locked} /></label></div>
+            </details>
+            <label className="song-reference-confirm"><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} disabled={locked} />This is my voice, or I have the vocalist’s explicit permission to use it.</label>
+            <p>{sourceKind === 'song' ? 'Replicate isolates the vocal during preparation. ' : ''}When you generate a take, your approved sample is sent to MiniMax via Replicate.</p>
+            <button type="button" onClick={prepare} disabled={locked || !consent}>Prepare sample</button>
+          </>}
+        </div>}
+        {pendingReviews.length > 0 && !prepared && <label>Resume listening review<select value="" disabled={locked} onChange={event => {
+          setShowNewSample(false);
           setPrepared(pendingReviews.find(item => item.id === event.target.value) || null);
           setListened(false);
         }}>
           <option value="">Choose a prepared audition</option>
           {pendingReviews.map((item, index) => <option key={item.id} value={item.id}>{referenceLabel(item, index)}</option>)}
         </select></label>}
-        {prepared && <div className="song-reference-audition"><strong>Listen before using this voice</strong><audio controls src={prepared.url} preload="metadata" /><p>Check for one clear singer, correct excerpt, noise and separation artifacts. Audio checks do not verify identity or artistic quality.</p>
-          <label className="song-reference-confirm"><input type="checkbox" checked={listened} onChange={e => setListened(e.target.checked)} />I listened: this excerpt contains only the permitted singer and is suitable for my audition.</label>
-          <button type="button" disabled={!listened || !!busy} onClick={approve}>Approve &amp; use this singing reference</button>
+        {prepared && <div className="song-reference-audition"><strong>Listen back</strong><audio controls src={prepared.url} preload="metadata" aria-label="Listen to the prepared voice sample" />
+          <label className="song-reference-confirm"><input type="checkbox" checked={listened} onChange={e => setListened(e.target.checked)} disabled={locked} />I listened. This clip contains only the authorized voice.</label>
+          <button type="button" disabled={!listened || locked} onClick={approve}>Save and use sample</button>
+          <button type="button" disabled={locked} onClick={() => { setPrepared(null); setListened(false); setShowNewSample(true); }}>Choose another recording</button>
         </div>}
+        {selectedReference && <label>Lyrics for this take<textarea value={lyricsExcerpt} onChange={e => onLyricsExcerptChange(e.target.value)} rows={4} aria-describedby="personal-lyrics-capacity" /></label>}
+        {selectedReference && <p id="personal-lyrics-capacity">{lyricsExcerpt.length}/400 characters. Pick a verse or hook for this take.</p>}
       </section>}
+      <details>
+        <summary>Optional style references ({references.length}/3)</summary>
+        <p>These guide the arrangement. Your vocal identity is chosen above.</p>
+        <ul>{references.map((item, i) => <li key={item.assetId || item.url}><span>{item.name || `Reference ${i + 1}`}</span><button type="button" disabled={locked} aria-label={`Remove ${item.name || `reference ${i + 1}`}`} onClick={() => onReferencesChange(references.filter((_, index) => index !== i))}>Remove</button></li>)}</ul>
+        <label>Add style reference<input type="file" accept="audio/*" disabled={locked || !accountId || references.length >= 3} onChange={addReference} /></label>
+      </details>
       {busy && <p role="status">{busy} Keep this panel open; the original is safe.</p>}{error && <p role="alert">{error}</p>}
     </div>
   </details>;

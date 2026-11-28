@@ -46,13 +46,17 @@ test('actual full-run preflight blocks paid personal singing, not artwork or com
   const start = source.indexOf('    const requestedVoiceStatus = personalVoiceStatus;');
   const end = source.indexOf("    // Track whether we're starting fresh", start);
   assert.ok(start > 0 && end > start);
-  const guard = new Function('personalVoiceStatus', 'resolvePersonalVoiceSelection', 'productionScope', 'voiceSource', 'voiceStyle', 'requestedAgents', 'includeVocals', 'resumeJob', 'mediaUrlsRef', 'setShowAssets', 'toast', source.slice(start, end) + '\nreturn "allowed";');
+  const guard = new Function('personalVoiceStatus', 'resolvePersonalVoiceSelection', 'productionScope', 'voiceSource', 'voiceStyle', 'requestedAgents', 'includeVocals', 'resumeJob', 'mediaUrlsRef', 'setShowAssets', 'toast', 'outputFormat', 'openSongVoiceSettings', 'personalLyricsExcerpt', source.slice(start, end) + '\nreturn "allowed";');
   for (const [selection, vocals, resume, media, expected] of [
     [{ lyrics: true, audio: true }, true, null, {}, undefined],
     [{ visual: true }, true, null, {}, 'allowed'],
     [{ lyrics: true }, false, null, {}, 'allowed'],
     [{ lyrics: true }, true, {}, { vocals: 'saved.wav' }, 'allowed'],
-  ]) assert.equal(guard({ available: false, state: 'missing', detail: 'Check voice' }, resolvePersonalVoiceSelection, productionScope, 'personal', 'cloned', selection, vocals, resume, { current: media }, () => {}, { error() {} }), expected);
+  ]) {
+    let voiceOpened = false;
+    assert.equal(guard({ available: false, state: 'missing', detail: 'Check voice' }, resolvePersonalVoiceSelection, productionScope, 'personal', 'cloned', selection, vocals, resume, { current: media }, () => {}, { error() {} }, 'music', () => { voiceOpened = true; }, ''), expected);
+    assert.equal(voiceOpened, expected === undefined);
+  }
 });
 
 test('unavailable saved voice offers an explicit Studio voice recovery path', () => {

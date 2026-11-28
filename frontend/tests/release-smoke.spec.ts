@@ -87,10 +87,11 @@ test.describe('release smoke checks', () => {
     await expect(selector).toHaveValue('legacy');
   });
 
-  test('saved auditions resume and earlier takes can be auditioned', async ({ page }) => {
+  test('saved auditions resume, recordings stay local until preparation, and earlier takes can be auditioned', async ({ page }) => {
     test.setTimeout(30000);
     const audition = { id: 'pending', name: 'Hook.mp3', status: 'needs-listening-review', url: '/fixture/audition.wav', quality: { duration: 25 } };
     const actions: string[] = [];
+    let preparationAttempts = 0;
     const fixture = createServer((request, response) => {
       response.setHeader('Access-Control-Allow-Origin', FRONTEND_URL);
       response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -98,7 +99,14 @@ test.describe('release smoke checks', () => {
       if (request.method === 'OPTIONS') { response.writeHead(204).end(); return; }
       actions.push(`${request.method} ${request.url}`);
       request.resume();
-      const result = request.url?.endsWith('/approve') ? { reference: { ...audition, status: 'ready' } } : { references: [audition] };
+      if (request.url?.endsWith('/prepare') && ++preparationAttempts === 1) {
+        response.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Temporary preparation failure' }));
+        return;
+      }
+      const result = request.url?.endsWith('/approve') ? { reference: { ...audition, status: 'ready' } }
+        : request.url?.endsWith('/prepare') ? { reference: { ...audition, id: 'recorded' } }
+        : request.url?.endsWith('/upload-asset') ? { url: '/fixture/recorded.webm', assetId: 'recording' }
+        : { references: [audition] };
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
     });
     await new Promise<void>(resolve => fixture.listen(0, '127.0.0.1', resolve));
@@ -106,6 +114,27 @@ test.describe('release smoke checks', () => {
       const address = fixture.address();
       if (!address || typeof address === 'string') throw new Error('Fixture port unavailable');
       await page.addInitScript(url => Object.assign(window, { studioFixtureBackend: url }), `http://127.0.0.1:${address.port}`);
+      await page.clock.install();
+      await page.addInitScript(() => {
+        const capture = { stopped: 0 };
+        Object.assign(window, { studioFixtureCapture: capture });
+        Object.defineProperty(navigator, 'mediaDevices', {
+          value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => { capture.stopped++; } }] }) },
+        });
+        Object.defineProperty(window, 'MediaRecorder', { value: class {
+          state = 'inactive';
+          mimeType = 'audio/webm;codecs=opus';
+          ondataavailable?: (event: { data: Blob }) => void;
+          onstop?: () => void;
+          static isTypeSupported(mime: string) { return mime === 'audio/webm;codecs=opus'; }
+          start() { this.state = 'recording'; }
+          stop() {
+            this.state = 'inactive';
+            this.ondataavailable?.({ data: new Blob(['fixture audio'], { type: this.mimeType }) });
+            this.onstop?.();
+          }
+        } });
+      });
       await page.route('**/fixture/*.wav', route => route.fulfill({ status: 404 }));
       await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
       await page.addScriptTag({ type: 'module', url: '/tests/fixtures/studio-workflow.js' });
@@ -113,11 +142,27 @@ test.describe('release smoke checks', () => {
       await page.getByLabel('Performer style').selectOption('rapper-young');
       await page.getByLabel('Vocal identity').selectOption('personal');
       await page.getByLabel('Resume listening review').selectOption('pending');
-      await expect(page.getByRole('button', { name: 'Approve & use this singing reference' })).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Save and use sample' })).toBeDisabled();
       await page.getByLabel(/I listened/).check();
-      await page.getByRole('button', { name: 'Approve & use this singing reference' }).click();
+      await page.getByRole('button', { name: 'Save and use sample' }).click();
       await expect.poll(() => actions).toEqual(['GET /api/v2/singing-references', 'POST /api/v2/singing-references/pending/approve']);
       await expect(page.getByLabel('Approved singing reference')).toHaveValue('pending');
+      await page.getByRole('button', { name: 'Add a new sample' }).click();
+      await page.getByRole('button', { name: 'Record sample' }).click();
+      await expect(page.getByRole('timer')).toBeVisible();
+      await page.clock.fastForward(17000);
+      await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
+      await expect(page.getByLabel('Listen to your recording')).toHaveAttribute('src', /^blob:/);
+      await expect(page.getByRole('button', { name: 'Prepare sample' })).toBeDisabled();
+      expect(actions).toHaveLength(2);
+      await page.getByLabel(/This is my voice/).check();
+      await page.getByRole('button', { name: 'Prepare sample' }).click();
+      await expect(page.getByRole('alert')).toHaveText('Temporary preparation failure');
+      await page.getByRole('button', { name: 'Prepare sample' }).click();
+      await expect(page.getByLabel('Listen to the prepared voice sample')).toBeVisible();
+      expect(actions.filter(action => action === 'POST /api/upload-asset')).toHaveLength(1);
+      expect(actions.filter(action => action === 'POST /api/v2/singing-references/prepare')).toHaveLength(2);
+      expect(await page.evaluate(() => (window as Window & { studioFixtureCapture: { stopped: number } }).studioFixtureCapture.stopped)).toBe(1);
       await page.getByLabel('Take', { exact: true }).selectOption('earlier');
       await page.getByLabel('Track', { exact: true }).selectOption('vocal');
       await expect(page.getByLabel('Play vocal')).toHaveAttribute('src', '/fixture/vocal.wav');

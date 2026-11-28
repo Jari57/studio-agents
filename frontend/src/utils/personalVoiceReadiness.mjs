@@ -21,8 +21,8 @@ export function resolvePersonalVoiceSelection({ voiceSource, voiceStyle, readine
 }
 
 export function singingVoiceReadiness({ referenceId, references = [], status, ownerUid, currentUid }) {
-  if (!referenceId) return { state: 'none', available: false, label: 'Prepare your singing reference', detail: 'Choose a recording, approve its vocal audition, then select it here. No ElevenLabs speech clone is required.' };
-  if (!currentUid || ownerUid !== currentUid || status !== 'loaded') return { state: 'checking', available: false, label: 'Singing reference not verified', detail: 'Open Voice & optional references to verify this account’s library.' };
+  if (!referenceId) return { state: 'none', available: false, label: 'Add your voice sample', detail: 'Record or upload a sample, listen back, then save it under Song voice.' };
+  if (!currentUid || ownerUid !== currentUid || status !== 'loaded') return { state: 'checking', available: false, label: 'Singing reference not verified', detail: 'Open Song voice to verify this account’s library.' };
   const reference = references.find(item => item.id === referenceId);
   if (reference?.ownerUid !== currentUid || reference?.status !== 'ready' || reference?.review?.approved !== true) return { state: 'missing', available: false, label: 'Singing reference needs review', detail: 'Select and approve a singing reference from this account. We will not substitute another voice.' };
   return { state: 'available', available: true, label: 'Singing reference ready for audition', detail: 'Prepared and approved by you. Voice likeness, rhythm and separation quality still require listening to the generated audition.' };

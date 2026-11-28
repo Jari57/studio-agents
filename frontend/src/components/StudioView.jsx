@@ -567,6 +567,7 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
 
   // --- UI TOGGLES & INTERACTION ---
   const [showOrchestrator, setShowOrchestrator] = useState(false);
+  const [vocalEntry, setVocalEntry] = useState(null);
   const [showStudioSession, setShowStudioSession] = useState(false);
   const [sessionTracks, setSessionTracks] = useState({ 
     audio: null, vocal: null, visual: null,
@@ -2287,10 +2288,16 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
   // project. Paths that intentionally continue an existing project (project
   // canvas "load into orchestrator") call setShowOrchestrator(true) directly.
   const openFreshOrchestrator = () => {
+    setVocalEntry(null);
     setSelectedProject(null);
     setShowOrchestrator(true);
   };
 
+  const openPersonalVocalWorkflow = (brief) => {
+    setVocalEntry({ brief });
+    setSelectedProject(null);
+    setShowOrchestrator(true);
+  };
   // If startOrchestrator prop is true, open the AI orchestrator directly
   useEffect(() => {
     if (startOrchestrator) {
@@ -4510,6 +4517,11 @@ const fetchUserCredits = useCallback(async (uid) => {
     const isSpeechAgent = ['vocal', 'vocal-arch', 'vocal-gen', 'vocal-performer', 'vocal-performance', 'vocal-lab', 'vocal-labs', 'podcast', 'voiceover', 'voice-gen', 'voice-cloner'].includes(agentId) && agentId !== 'ghost';
     const isMasterAgent = ['master', 'master-lab', 'mastering'].includes(agentId);
     const personalVoiceSelected = isSpeechAgent && voiceSettings.style === 'cloned';
+
+    if (agentId === 'vocal-arch' && personalVoiceSelected) {
+      openPersonalVocalWorkflow(promptValue);
+      return;
+    }
 
     if (personalVoiceSelected && !user) {
       const failureMessage = !user
@@ -8295,6 +8307,7 @@ ABSOLUTE RULES (violating any = failure):
         const renderAgentWorkspace = () => {
           if (!selectedAgent) return null;
           const Icon = typeof selectedAgent.icon === 'function' ? selectedAgent.icon : Sparkles;
+          const isVocalLab = selectedAgent.id === 'vocal-arch';
           
           return (
             <div className="agent-active-view animate-fadeInUp" style={{ position: 'relative' }}>
@@ -8339,6 +8352,12 @@ ABSOLUTE RULES (violating any = failure):
                       <p style={{ fontSize: '1rem', color: "var(--studio-muted)", maxWidth: '600px', lineHeight: '1.6' }}>{selectedAgent.description || selectedAgent.desc}</p>
                     </div>
                   </div>
+
+                  {isVocalLab && <div className="generation-actions">
+                    <button type="button" className="btn-pill primary" onClick={() => openPersonalVocalWorkflow(activeAgentPrompt)}>
+                      <Mic size={16} /> Use my voice
+                    </button>
+                  </div>}
 
                   <div className="agent-utility-box">
                     <div className="utility-controls">
@@ -8469,15 +8488,15 @@ ABSOLUTE RULES (violating any = failure):
                                       <option value="narrator">Narrator (Deep Voice)</option>
                                       <option value="spoken">Spoken Word</option>
                                     </optgroup>
-                                    <optgroup label="Personal voice">
+                                    {!isVocalLab && <optgroup label="Personal voice">
                                       <option value="cloned" disabled={!elevenLabsVoiceId}>
                                         My Personal Voice {!elevenLabsVoiceId && '(Create first)'}
                                       </option>
-                                    </optgroup>
+                                    </optgroup>}
                                   </select>
                                 </div>
 
-                                <div className="settings-group" style={{
+                                {!isVocalLab && <div className="settings-group" style={{
                                   padding: '10px',
                                   background: "rgba(var(--studio-ink-rgb), 0.03)",
                                   borderRadius: '8px',
@@ -8536,7 +8555,7 @@ ABSOLUTE RULES (violating any = failure):
                                       />
                                     </label>
                                   )}
-                                </div>
+                                </div>}
 
                                 {(voiceSettings.style === 'rapper' || voiceSettings.style === 'rapper-female') && (
                                   <div className="settings-group">
@@ -14205,16 +14224,19 @@ ABSOLUTE RULES (violating any = failure):
         {/* Studio Orchestrator (New Clean Interface) */}
         <Suspense fallback={<LazyFallback />}>
           <StudioOrchestrator
-            key={`${user?.uid || 'guest'}:${selectedProject?.id || 'unassigned'}`}
+            key={`${user?.uid || 'guest'}:${selectedProject?.id || (vocalEntry ? 'my-voice' : 'unassigned')}`}
             isOpen={showOrchestrator}
+            vocalEntry={selectedProject ? null : vocalEntry}
             onClose={() => {
               setShowOrchestrator(false);
+              setVocalEntry(null);
               // Preserve the current project and canvas context. Closing an
               // overlay must never strand a creator on an empty canvas; only
               // explicit "new project" or hub navigation may clear it.
             }}
             onGoToHub={() => {
               setShowOrchestrator(false);
+              setVocalEntry(null);
               setSelectedProject(null);
               setActiveTab('hub');
             }}
