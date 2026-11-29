@@ -11,14 +11,13 @@ test.describe('release smoke checks', () => {
     await page.addInitScript(() => {
       localStorage.setItem('studio_guest_mode', 'true');
       localStorage.removeItem('studio_user_id');
-      localStorage.setItem('studio_tour_shown', '1');
       localStorage.setItem('cookie_consent', 'true');
       localStorage.removeItem('studio_cloned_elevenlabs_id');
       localStorage.removeItem('studio_cloned_voice_url');
     });
     await page.goto(`${FRONTEND_URL}/#/studio/agents`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.studio-shell')).toBeVisible();
-    await page.getByRole('button', { name: 'Skip onboarding' }).click({ timeout: 7000 });
+    await expect(page.getByRole('dialog', { name: 'Studio Onboarding' })).toHaveCount(0);
   }
 
   function agentButton(page: Page, name: string) {

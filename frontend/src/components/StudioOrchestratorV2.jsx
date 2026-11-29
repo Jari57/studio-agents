@@ -18,7 +18,6 @@ import {
   createProductionJob,
   fetchActiveProductionJob
 } from '../services/productionJobs';
-import StudioOnboarding from './StudioOnboarding';
 import StudioOutputActions from './StudioOutputActions';
 import './StudioOrchestratorTheme.css';
 import { productionJobMatchesProject } from '../utils/productionRecovery.mjs';
@@ -2438,12 +2437,6 @@ export default function StudioOrchestratorV2({
   });
   const [showAssets, setShowAssets] = useState(false); // Optional inputs stay out of the primary song path.
   const [showProjectSwitcher, setShowProjectSwitcher] = useState(false); // Project picker overlay
-
-  // First-run onboarding
-  const [showOnboarding, setShowOnboarding] = useState(() => {
-    return !localStorage.getItem('studio_onboarding_complete')
-      && !localStorage.getItem('studio_onboarding_v4');
-  });
 
   // Arrangement Editor state
   const [arrangementSections, setArrangementSections] = useState(null); // null = use defaults
@@ -6810,24 +6803,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         overflow: 'hidden'
       }}
     >
-      {/* First-Run Onboarding Wizard */}
-      {showOnboarding && (
-        <StudioOnboarding
-          userName={auth?.currentUser?.displayName || null}
-          isMobile={isMobile}
-          onComplete={(idea) => {
-            localStorage.setItem('studio_onboarding_complete', 'true');
-            setShowOnboarding(false);
-            if (idea) setSongIdea(idea);
-            Analytics.featureUsed('onboarding_complete');
-          }}
-          onSkip={() => {
-            localStorage.setItem('studio_onboarding_complete', 'true');
-            setShowOnboarding(false);
-            Analytics.featureUsed('onboarding_skip');
-          }}
-        />
-      )}
       {/* Header */}
       <div style={{ 
         padding: isMobile ? '12px 16px' : '16px 24px', 

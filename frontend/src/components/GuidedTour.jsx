@@ -21,10 +21,11 @@ const TOUR_STEPS = [
     tab: 'hub',
   },
   {
-    target: '[data-tour="nav-create"]',
-    title: 'Quick Create',
-    content: 'The fastest way to start. Tap this button to launch a new project — choose a template or start from scratch.',
+    target: '[data-tour="create-song"]',
+    title: 'Create a song',
+    content: 'Start with a song brief and a voice. Choose the outputs you want in the song workspace.',
     position: 'top',
+    tab: 'mystudio',
   },
   {
     target: '[data-tour="nav-studio"]',
@@ -315,6 +316,7 @@ function GuidedTour({ active, onClose, onNavigate }) {
           {/* Close button */}
           <button
             onClick={handleFinish}
+            aria-label="Close Studio tour"
             style={{
               position: 'absolute',
               top: '10px',

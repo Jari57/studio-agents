@@ -87,7 +87,6 @@ const QuickWorkflow = React.lazy(() => import('./QuickWorkflow'));
 const ProjectHub = React.lazy(() => import('./ProjectHubV3')); // CapCut/Captions-style design
 const NewsHub = React.lazy(() => import('./NewsHub'));
 const GuidedTour = React.lazy(() => import('./GuidedTour'));
-const StudioOnboarding = React.lazy(() => import('./StudioOnboarding'));
 const MediaLibrary = React.lazy(() => import('./MediaLibrary'));
 import AchievementBadges, { useBadgeTracker } from './AchievementBadges';
 
@@ -406,7 +405,7 @@ const pruneLargeProjectData = (projects) => {
   });
 };
 
-function StudioView({ onBack, startWizard, startOrchestrator, startTour, initialPlan, initialTab, accountId }) {
+function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initialTab, accountId }) {
   const localStorage = useMemo(() => accountStorage(window.localStorage, accountId, () => auth?.currentUser?.uid), [accountId]);
   // ---------------------------------------------------------------------------
   // (key) CORE STATE & REFS (Hoisted for TDZ safety)
@@ -1814,8 +1813,6 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
   }, [pendingProjectNav, selectedProject]);
 
   // Onboarding & Help State
-  const [showOnboarding, setShowOnboarding] = useState(false);
-  const [_onboardingStep, setOnboardingStep] = useState(0);
   const [showGuidedTour, setShowGuidedTour] = useState(false);
   const [showBadges, setShowBadges] = useState(false);
 
@@ -2256,37 +2253,12 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
   // Model Picker State - Available AI Models
   const [selectedModel, setSelectedModel] = useState('gemini-2.5-flash');
 
-  // Check for first visit
-  useEffect(() => {
-    const hasSeenOnboarding = localStorage.getItem('studio_onboarding_v4');
-    if (!hasSeenOnboarding && !startWizard) {
-      setShowOnboarding(true);
-    }
-  }, [startWizard]);
-
   // Launch guided tour when startTour prop is set (from landing page)
   useEffect(() => {
     if (startTour) {
       setShowGuidedTour(true);
     }
   }, [startTour]);
-
-  const completeOnboarding = () => {
-    localStorage.setItem('studio_onboarding_v4', 'true');
-    localStorage.setItem('studio_onboarding_complete', 'true');
-    setShowOnboarding(false);
-    
-    // Go straight to agents tab - no project creation, no complexity
-    setActiveTab('agents');
-    safeVoiceAnnounce('Welcome to your studio. Pick an agent to start creating.');
-  };
-
-  const handleSkipOnboarding = () => {
-    localStorage.setItem('studio_onboarding_v4', 'true');
-    localStorage.setItem('studio_onboarding_complete', 'true');
-    setShowOnboarding(false);
-    setActiveTab('agents');
-  };
 
   // Project Type Choice Modal - lets user choose between Studio Creation and AI Pipeline
   const [showProjectTypeChoice, setShowProjectTypeChoice] = useState(false);
@@ -2296,9 +2268,6 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [projectWizardStep, setProjectWizardStep] = useState(1);
   
-  // startWizard prop is deprecated - we no longer auto-open wizard from landing page
-  // Users go straight to agents tab and can click "Create Project" when ready
-
   // Open the orchestrator for a brand-new project. The orchestrator is keyed on
   // selectedProject.id, so clearing the selection first guarantees a clean
   // remount with no lyrics/beat/vocals/visuals carried over from the last
@@ -2341,7 +2310,6 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
       devLog('[StudioView] Deep linking to agent:', foundAgent.name);
       setSelectedAgent(foundAgent);
       setActiveTab('agents');
-      setShowOnboarding(false); // Close wizard if open
     }
   }, [initialTab]);
   
@@ -6493,10 +6461,9 @@ ABSOLUTE RULES (violating any = failure):
             setSelectedProject={setSelectedProject}
             setActiveTab={setActiveTab}
             setShowCreditsModal={setShowCreditsModal}
-            setShowOrchestrator={(open) => { if (open) openFreshOrchestrator(); else setShowOrchestrator(false); }}
+            onCreateSong={openFreshOrchestrator}
             setShowProjectTypeChoice={setShowProjectTypeChoice}
-            setShowOnboarding={setShowOnboarding}
-            setOnboardingStep={setOnboardingStep}
+            onOpenTour={() => setShowGuidedTour(true)}
             setPendingProjectNav={setPendingProjectNav}
             setSelectedAgent={setSelectedAgent}
             setShowLoginModal={setShowLoginModal}
@@ -15527,19 +15494,6 @@ ABSOLUTE RULES (violating any = failure):
             </div>
           </div>
         </div>
-      )}
-
-      {/* Onboarding Modal - Multi-step A&R Suite walkthrough */}
-      {showOnboarding && (
-        <Suspense fallback={null}>
-          <StudioOnboarding
-            userName={user?.displayName}
-            onComplete={completeOnboarding}
-            onSkip={handleSkipOnboarding}
-            onStartTour={() => setShowGuidedTour(true)}
-            isMobile={window.innerWidth < 768}
-          />
-        </Suspense>
       )}
 
       {/* Achievement Badges Modal */}

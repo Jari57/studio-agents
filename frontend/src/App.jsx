@@ -83,7 +83,6 @@ function App() {
   const [currentHash, setCurrentHash] = useState(window.location.hash || '#/');
   const previousHashRef = useRef(window.location.hash || '#/');
   const resourceReturnRef = useRef(resourceNavigationContext('#/', window.location.hash || '#/', '#/', window.history.state).returnHash);
-  const [startWizard, setStartWizard] = useState(false);
   const [startOrchestrator, setStartOrchestrator] = useState(false);
   const [startTour, setStartTour] = useState(false);
   const [initialPlan, setInitialPlan] = useState(null);
@@ -115,33 +114,19 @@ function App() {
     const isGuest = localStorage.getItem('studio_guest_mode') === 'true';
     if ((hasUserId || isGuest) && currentHash === '#/') {
       // [App] Session detected on mount, skipping landing page');
-      setCurrentHash('#/studio/resources');
-      window.location.hash = '#/studio/resources';
-      // Auto-trigger guided tour on the first ever studio visit (returning user, fresh browser)
-      if (!localStorage.getItem('studio_tour_shown')) {
-        localStorage.setItem('studio_tour_shown', '1');
-        setStartTour(true);
-      }
+      setCurrentHash('#/studio/mystudio');
+      window.location.hash = '#/studio/mystudio';
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Run ONLY on mount to allow explicit navigation to #/ via handleBackToLanding
 
   const [initialTab, setInitialTab] = useState(null);
 
-  const handleEnterStudio = (shouldStartWizard = false, startOrchestrator = false, targetTab = 'resources') => {
-    // [App] handleEnterStudio called, shouldStartWizard:', shouldStartWizard, 'startOrchestrator:', startOrchestrator, 'targetTab:', targetTab);
-    setStartWizard(shouldStartWizard);
+  const handleEnterStudio = (_shouldStartWizard = false, startOrchestrator = false, targetTab = 'mystudio') => {
     setStartOrchestrator(startOrchestrator);
-    // Auto-trigger guided tour the very first time entering the studio from the landing page
-    const isFirstStudioVisit = !shouldStartWizard && !startOrchestrator && !localStorage.getItem('studio_tour_shown');
-    if (isFirstStudioVisit) {
-      localStorage.setItem('studio_tour_shown', '1');
-      setStartTour(true);
-    } else {
-      setStartTour(false);
-    }
+    setStartTour(false);
     setInitialPlan(null);
-    setInitialTab(targetTab || 'resources');
+    setInitialTab(targetTab || 'mystudio');
     
     // Redirect to top-level pages if requested, else studio sub-tabs
     if (targetTab === 'whitepapers') {
@@ -161,12 +146,11 @@ function App() {
       window.location.hash = '#/billboard';
     } else {
       // [App] Navigating to studio tab:', targetTab);
-      window.location.hash = targetTab ? `#/studio/${targetTab}` : '#/studio/resources';
+      window.location.hash = `#/studio/${targetTab || 'mystudio'}`;
     }
   };
 
   const handleStartTour = () => {
-    setStartWizard(false);
     setStartOrchestrator(false);
     setStartTour(true);
     setInitialPlan(null);
@@ -175,14 +159,12 @@ function App() {
 
   const handleSubscribe = (plan) => {
     setInitialPlan(plan);
-    setStartWizard(false);
     setStartOrchestrator(false);
     setStartTour(false);
     window.location.hash = '#/studio';
   };
 
   const handleBackToLanding = () => {
-    setStartWizard(false);
     setStartOrchestrator(false);
     setStartTour(false);
     setInitialPlan(null);
@@ -190,7 +172,6 @@ function App() {
   };
 
   const handleBackFromResource = () => {
-    setStartWizard(false);
     setStartOrchestrator(false);
     setStartTour(false);
     setInitialPlan(null);
@@ -275,7 +256,6 @@ function App() {
           <main>
           <StudioView 
             onBack={handleBackToLanding} 
-            startWizard={startWizard} 
             startOrchestrator={startOrchestrator}
             startTour={startTour}
             initialPlan={initialPlan}

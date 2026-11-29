@@ -2,7 +2,7 @@ import React, { Suspense } from 'react';
 import {
   Sparkles, Zap, Users as UsersIcon, Rocket,
   Folder, Plus, Share2, CreditCard,
-  RefreshCw, Trash2, Eye, EyeOff, Landmark, ArrowRight, ChevronRight, User, LayoutGrid,
+  Trash2, Eye, EyeOff, Landmark, ArrowRight, ChevronRight, User, LayoutGrid,
   Disc, Activity, Settings, CheckCircle, Clock,
   Image as ImageIcon, Mail, Download
 } from 'lucide-react';
@@ -42,10 +42,9 @@ const DashboardView = ({
   // UI/Navigation
   setActiveTab,
   setShowCreditsModal,
-  setShowOrchestrator,
+  onCreateSong,
   setShowProjectTypeChoice,
-  setShowOnboarding,
-  setOnboardingStep,
+  onOpenTour,
   setPendingProjectNav,
   setSelectedAgent,
   setShowLoginModal,
@@ -309,7 +308,7 @@ const DashboardView = ({
 
               {/* Quick Actions Grid */}
               <div className="dashboard-card animate-fadeInUp" style={{
-                order: 3,
+                order: 4,
                 marginBottom: '24px',
                 background: 'var(--studio-surface)',
                 borderRadius: '24px',
@@ -322,7 +321,6 @@ const DashboardView = ({
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px' }}>
                   {[
                     { label: 'New Project', icon: Plus, color: 'var(--studio-accent)', action: () => setShowProjectTypeChoice(true) },
-                    { label: 'AI Pipeline', icon: Sparkles, color: 'var(--studio-sage)', action: () => { setShowOnboarding(false); setShowOrchestrator(true); } },
                     { label: 'Browse Agents', icon: UsersIcon, color: 'var(--studio-accent)', action: () => setActiveTab('agents') },
                     { label: 'Project Hub', icon: Folder, color: 'var(--studio-sage)', action: () => setActiveTab('hub') }
                   ].map((item, i) => (
@@ -377,9 +375,9 @@ const DashboardView = ({
                 </div>
               )}
 
-              {/* AI Production Pipeline Card - NEW PRIMARY ACTION */}
+              {/* Song creation */}
               <div className="dashboard-card orchestrator-promo-card animate-fadeInUp" style={{
-                order: 4,
+                order: 3,
                 marginBottom: '24px',
                 background: 'linear-gradient(135deg, rgba(163, 66, 41, 0.1) 0%, rgba(86, 105, 84, 0.1) 100%)',
                 border: '1px solid rgba(163, 66, 41, 0.3)',
@@ -392,40 +390,25 @@ const DashboardView = ({
                   <Zap size={120} color="var(--studio-accent)" />
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '20px' }}>
-                  <div style={{ flex: 1, minWidth: '280px' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
                       <div style={{ background: 'linear-gradient(135deg, var(--studio-accent), var(--studio-sage))', padding: '10px', borderRadius: '12px', color: 'var(--studio-on-accent)' }}>
                         <Zap size={24} />
                       </div>
-                      <h2 style={{ margin: 0, fontSize: '1.5rem', fontWeight: '800', letterSpacing: '-0.5px' }}>AI Production Pipeline</h2>
+                      <h2 style={{ margin: 0, fontSize: '1.5rem', fontWeight: '800', letterSpacing: '-0.5px' }}>Song workspace</h2>
                     </div>
                     <p style={{ color: 'var(--studio-muted)', fontSize: '1rem', lineHeight: '1.5', margin: '0 0 20px 0' }}>
-                      Transform a single idea into a complete release package. Our multi-agent orchestrator handles lyrics, beats, visuals, and marketing in one automated flow.
+                      Describe your song and choose a voice. Studio can create the lyrics, vocals, beat, cover art, and video from that brief.
                     </p>
                     <div style={{ display: 'flex', gap: '12px' }}>
                       <button
                         className="cta-button-premium"
-                        onClick={() => { setShowOnboarding(false); setShowOrchestrator(true); }}
+                        onClick={onCreateSong}
+                        data-tour="create-song"
                         style={{ padding: '12px 24px' }}
                       >
-                        Start AI Production
+                        Create a song
                       </button>
-                      <button
-                        className="btn-pill glass"
-                        onClick={() => setActiveTab('resources')}
-                      >
-                        Watch Demo
-                      </button>
-                    </div>
-                  </div>
-                  <div className="orchestrator-stats" style={{ display: 'flex', gap: '20px' }}>
-                    <div style={{ textAlign: 'center', background: 'rgba(var(--studio-ink-rgb),0.03)', padding: '16px', borderRadius: '16px', border: '1px solid rgba(var(--studio-ink-rgb),0.05)' }}>
-                      <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--studio-accent)' }}>4</div>
-                      <div style={{ fontSize: '0.7rem', color: 'var(--studio-muted)', textTransform: 'uppercase' }}>Agents</div>
-                    </div>
-                    <div style={{ textAlign: 'center', background: 'rgba(var(--studio-ink-rgb),0.03)', padding: '16px', borderRadius: '16px', border: '1px solid rgba(var(--studio-ink-rgb),0.05)' }}>
-                      <div style={{ fontSize: '1.2rem', fontWeight: 'bold', color: 'var(--studio-sage)' }}>1-Click</div>
-                      <div style={{ fontSize: '0.7rem', color: 'var(--studio-muted)', textTransform: 'uppercase' }}>Workflow</div>
                     </div>
                   </div>
                 </div>
@@ -1123,20 +1106,15 @@ const DashboardView = ({
 
                 <div className="setting-row">
                   <div className="setting-info">
-                    <h4>Reset Onboarding</h4>
-                    <p>View the "Welcome to The Studio" introduction again.</p>
+                    <h4>Studio tour</h4>
+                    <p>Walk through the main Studio screens.</p>
                   </div>
                   <button
                     className="secondary-button"
-                    onClick={() => {
-                      localStorage.removeItem('studio_onboarding_v2');
-                      setOnboardingStep(0);
-                      setShowOnboarding(true);
-                    }}
+                    onClick={onOpenTour}
                     style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
                   >
-                    <RefreshCw size={16} />
-                     Reset Tour
+                    Open tour
                   </button>
                 </div>
 
