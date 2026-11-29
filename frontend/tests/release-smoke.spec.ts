@@ -90,7 +90,7 @@ test.describe('release smoke checks', () => {
   for (const shortVoiceSongs of [false, true]) test(shortVoiceSongs
     ? 'My Voice saves a short recording in one confirmation and selects it for a song'
     : 'saved auditions resume, recordings stay local until preparation, and earlier takes can be auditioned', async ({ page, browserName }) => {
-    test.setTimeout(30000);
+    test.setTimeout(55000);
     const audition = { id: 'pending', name: 'Hook.mp3', status: 'needs-listening-review', url: '/fixture/audition.wav', quality: { duration: 25 } };
     const actions: string[] = [];
     let preparationAttempts = 0;
@@ -154,7 +154,7 @@ test.describe('release smoke checks', () => {
             const oscillator = context.createOscillator();
             const gain = context.createGain();
             const output = context.createMediaStreamDestination();
-            gain.gain.value = 0.15;
+            gain.gain.value = attempt === 2 ? 0 : 0.15;
             oscillator.connect(gain).connect(output);
             oscillator.start();
             return output.stream;
@@ -184,9 +184,21 @@ test.describe('release smoke checks', () => {
         await expect(vocals.getByRole('button', { name: 'Upload audio' })).toBeVisible();
         await vocals.getByRole('button', { name: 'Record voice sample' }).click();
         await expect(vocals.getByRole('timer')).toBeVisible();
-        await expect(vocals.getByText('Voice detected. Keep going.')).toBeVisible();
-        await vocals.getByRole('button', { name: 'Discard new take' }).click();
-        await expect(vocals.getByRole('timer')).toHaveCount(0);
+        await expect(vocals.getByText(/No sound detected/)).toBeVisible();
+        await expect(vocals.getByRole('button', { name: 'Stop recording' })).toBeEnabled({ timeout: 11000 });
+        await vocals.getByRole('button', { name: 'Stop recording' }).click();
+        await expect(vocals.getByRole('alert')).toContainText('The recording is silent');
+        await expect(vocals.getByLabel('Listen to your recording')).toHaveCount(0);
+        await vocals.getByRole('button', { name: 'Record voice sample' }).click();
+        await expect(vocals.getByText('Sound detected. Keep going.')).toBeVisible();
+        await expect(vocals.getByRole('button', { name: 'Stop recording' })).toBeEnabled({ timeout: 11000 });
+        await vocals.getByRole('button', { name: 'Stop recording' }).click();
+        const recording = vocals.getByLabel('Listen to your recording');
+        await expect(recording).toHaveAttribute('src', /^blob:/);
+        await expect.poll(() => recording.evaluate((audio: HTMLAudioElement) => audio.readyState)).toBeGreaterThan(0);
+        await vocals.getByRole('button', { name: 'Cancel', exact: true }).click();
+        await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
+        await vocals.getByRole('button', { name: 'Add a new sample' }).click();
       }
       await vocals.getByRole('button', { name: 'Back to saved samples' }).click();
       await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
