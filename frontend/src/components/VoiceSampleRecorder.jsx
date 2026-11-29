@@ -6,7 +6,7 @@ const FORMATS = [
   ['audio/ogg;codecs=opus', 'ogg'],
 ];
 
-const MIN_AUDIBLE_SAMPLE = 0.003;
+const SILENCE_FLOOR = 0.0001;
 
 async function recordedSound(file, context) {
   if (!context?.decodeAudioData) return null;
@@ -20,8 +20,8 @@ async function recordedSound(file, context) {
     for (let channel = 0; channel < audio.numberOfChannels; channel++) {
       const samples = audio.getChannelData(channel);
       let audible = 0;
-      for (const sample of samples) if (Math.abs(sample) > MIN_AUDIBLE_SAMPLE) audible++;
-      if (audible >= samples.length * 0.03 && audible > 0) return true;
+      for (const sample of samples) if (Math.abs(sample) > SILENCE_FLOOR) audible++;
+      if (audible >= samples.length * 0.01 && audible > 0) return true;
     }
     return false;
   } catch {
@@ -64,7 +64,7 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
 
   async function openMicrophone() {
     if (active.current) return;
-    const session = { measuredFrames: 0, audibleFrames: 0 };
+    const session = {};
     active.current = session;
     onError('');
     onActiveChange(true);
@@ -80,9 +80,8 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
           session.context.resume().catch(() => {});
         } catch { /* Device capture can still work without Web Audio. */ }
       }
-      session.stream = await navigator.mediaDevices.getUserMedia({
-        audio: { autoGainControl: false, echoCancellation: false, noiseSuppression: false, channelCount: { ideal: 1 } },
-      });
+      // Let the browser use its normal microphone processing and routing.
+      session.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (active.current !== session) {
         session.stream.getTracks().forEach(track => track.stop());
         return;
@@ -112,13 +111,9 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
             if (context.state !== 'running') { setPeak(null); return; }
             analyser.getFloatTimeDomainData(frame);
             let amplitude = 0;
-            let audible = 0;
             for (const sample of frame) {
               amplitude = Math.max(amplitude, Math.abs(sample));
-              if (Math.abs(sample) > MIN_AUDIBLE_SAMPLE) audible++;
             }
-            session.measuredFrames++;
-            if (audible >= frame.length * 0.03) session.audibleFrames++;
             setPeak(previous => Math.max(Math.min(100, Math.round(amplitude * 100)), Math.round((previous ?? 0) * .78)));
           }, 100);
         } catch { /* Use the original microphone stream if monitoring cannot start. */ }
@@ -163,12 +158,13 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
         const file = new File(chunks, `My voice sample.${extension}`, { type });
         const hasSound = await recordedSound(file, session.context);
         if (!finish(session)) return;
-        if (hasSound === false || (hasSound === null && session.measuredFrames >= 10 && session.audibleFrames === 0)) {
+        if (hasSound === false) {
           onError('The recording is silent. Check that your microphone is selected and unmuted, then try again or upload audio.');
           return;
         }
         onFile(file, {
           recorded: true, duration: (session.stoppedAt - session.startedAt) / 1000,
+          soundUnverified: hasSound === null,
         });
       };
       recorder.start();

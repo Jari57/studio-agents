@@ -83,6 +83,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
   const [shortVoiceSongs, setShortVoiceSongs] = useState(false);
   const [file, setFile] = useState(null);
   const [recordedSample, setRecordedSample] = useState(false);
+  const [soundUnverified, setSoundUnverified] = useState(false);
   const [sampleName, setSampleName] = useState('');
   const [sampleGenre, setSampleGenre] = useState(null);
   const [sourceKind, setSourceKind] = useState('isolated-vocal');
@@ -325,6 +326,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     samplePreview.current = URL.createObjectURL(audioFile);
     setFile(audioFile); setSampleUrl(samplePreview.current); setError(''); setConsent(false); setNotice('');
     setRecordedSample(Boolean(take?.recorded));
+    setSoundUnverified(take?.soundUnverified === true);
     setReviewPlayback(false);
     setSampleName(take?.recorded ? 'My voice take' : audioFile.name.replace(/\.[^.]+$/, ''));
     setPrepared(null); setListened(false);
@@ -459,6 +461,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
           {reviewing && <p><strong>{file.name}</strong></p>}
           {reviewing && <audio controls src={sampleUrl || undefined} preload="metadata" onPlay={audioPlayed} aria-label="Listen to your recording"
             onError={() => { if (!reviewPlayback) { setReviewPlayback(true); setConsent(false); } }} />}
+          {reviewing && soundUnverified && <p>The browser couldn’t check the sound automatically. Play the clip before using it.</p>}
           <div className="voice-capture-actions">
             <VoiceSampleRecorder key={accountId} hasTake={Boolean(file)} disabled={Boolean(busy)}
               onFile={selectSample} onError={setError} onActiveChange={recordingChanged}

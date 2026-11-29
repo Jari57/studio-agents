@@ -147,8 +147,12 @@ test.describe('release smoke checks', () => {
       if (browserName === 'chromium' && shortVoiceSongs) {
         await page.addInitScript(() => {
           let attempt = 0;
-          navigator.mediaDevices.getUserMedia = async () => {
+          navigator.mediaDevices.getUserMedia = async constraints => {
+            if (constraints?.audio !== true) throw new Error('Expected the browser’s default microphone settings');
             if (++attempt === 1) throw new DOMException('Permission denied', 'NotAllowedError');
+            if (attempt === 3) {
+              AudioContext.prototype.decodeAudioData = async () => { throw new DOMException('Unsupported decoder', 'EncodingError'); };
+            }
             const context = new AudioContext();
             await context.resume();
             const oscillator = context.createOscillator();
@@ -196,6 +200,7 @@ test.describe('release smoke checks', () => {
         const recording = vocals.getByLabel('Listen to your recording');
         await expect(recording).toHaveAttribute('src', /^blob:/);
         await expect.poll(() => recording.evaluate((audio: HTMLAudioElement) => audio.readyState)).toBeGreaterThan(0);
+        await expect(vocals.getByText(/couldn’t check the sound automatically/)).toBeVisible();
         await vocals.getByRole('button', { name: 'Cancel', exact: true }).click();
         await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
         await vocals.getByRole('button', { name: 'Add a new sample' }).click();
