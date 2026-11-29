@@ -84,6 +84,20 @@
 .studio-arrangement-card > header { margin-bottom: 12px; }
 .studio-arrangement-card > header h2 { margin: 0; font-size: 1.15rem; color: var(--studio-ink); }
 .studio-arrangement-card > header p { margin: 4px 0 0; color: var(--studio-muted); font-size: .8rem; line-height: 1.5; }
+.studio-song-voice-summary {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: 8px 16px; margin-block-end: 10px; padding: 10px 12px;
+  background: var(--studio-surface-alt); color: var(--studio-ink);
+  border: 1px solid var(--studio-border); border-radius: 10px;
+}
+.studio-song-voice-summary div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.studio-song-voice-summary span { color: var(--studio-muted); font-size: .83rem; }
+.studio-song-voice-summary button {
+  min-height: 44px; padding: 6px 8px; border: 0; border-radius: 6px;
+  color: var(--studio-ink); background: transparent; font: inherit; font-size: .84rem;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.studio-song-voice-summary button:focus-visible { outline: 2px solid var(--studio-accent); }
 .studio-own-lyrics { margin-block-end: 12px; color: var(--studio-ink); }
 .studio-own-lyrics summary { cursor: pointer; width: fit-content; padding: 8px 0; font-size: .86rem; }
 .studio-own-lyrics label { display: grid; gap: 6px; font-size: .85rem; }
@@ -138,6 +152,14 @@
 .voice-recorder-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .voice-recorder-actions > span { color: var(--studio-muted); font-size: .8rem; }
 .song-references-content .voice-primary { border-color: var(--studio-accent); font-weight: 700; }
+.song-references-content .voice-mode-note {
+  margin: 0; padding: 8px 12px; border-radius: 8px; color: var(--studio-ink);
+  border: 1px solid var(--studio-border); background: var(--studio-surface-alt);
+}
+.song-references-content .voice-selected-name { color: var(--studio-ink); font-weight: 650; overflow-wrap: anywhere; }
+.voice-ready > .voice-primary { margin-block-start: 10px; }
+.voice-practice-guide > summary, .voice-alternate > summary { padding-inline: 0; }
+.voice-alternate[open] { padding-block-end: 8px; border-block-end: 1px solid var(--studio-border); }
 .voice-capture-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .song-references-content .voice-mic-feedback { font-weight: 700; color: var(--studio-ink); }
 .song-references-content .voice-mic-feedback[data-overload=true] { color: var(--studio-danger); }
@@ -164,4 +186,5 @@
 @media (max-width: 600px) {
   .song-references-content .voice-library-take { grid-template-columns: minmax(0, 1fr) auto; }
   .voice-library-take .voice-reference-player { grid-row: 2; grid-column: 1/-1; }
+  .voice-ready > .voice-primary { width: 100%; }
 }

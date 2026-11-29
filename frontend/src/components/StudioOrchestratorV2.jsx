@@ -2331,6 +2331,7 @@ export default function StudioOrchestratorV2({
   // Start with an available singing path. Personal voice remains opt-in and
   // consent-gated after the artist creates or selects their private clone.
   const [voiceSource, setVoiceSource] = useState(vocalEntry ? 'personal' : 'studio');
+  const [editingVoiceSample, setEditingVoiceSample] = useState(false);
   const [vocalQuality, setVocalQuality] = useState('premium'); // 'standard' or 'premium'
   const [outputFormat, setOutputFormat] = useState('music'); // music, social, podcast, tv (Righteous Quality)
   const [rapStyle, setRapStyle] = useState('aggressive'); // Rap delivery style
@@ -3521,6 +3522,10 @@ export default function StudioOrchestratorV2({
     // A fresh run clears previous media. Reject unmet prerequisites before
     // clearing that work or purchasing a description/another media output.
     const requestedAgents = agentSelectionOverride || selectedAgents;
+    if (editingVoiceSample && productionScope(requestedAgents, includeVocals).vocals) {
+      openSongVoiceSettings();
+      return;
+    }
     if (!Object.values(requestedAgents).some(Boolean)) {
       toast.error('Choose at least one generator before starting.', { id: 'orch-no-generators' });
       return;
@@ -6786,7 +6791,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     : 'Choose the generators you want to use below.';
   const needsSongVoice = outputFormat === 'music' && voiceSource === 'personal' && !personalVoiceStatus.available;
   const quickSongNeedsVoice = needsSongVoice && quickOutcome !== 'song-draft';
-  const quickCreateDisabled = isGenerating || (!quickSongNeedsVoice && !songIdea.trim());
+  const quickCreateDisabled = isGenerating || (editingVoiceSample && quickOutcome !== 'song-draft')
+    || (!quickSongNeedsVoice && !songIdea.trim());
+  const activeSampleName = singingLibrary.references.find(reference => reference.id === personalReferenceId)?.name;
   const hasVocalLyrics = Boolean((personalLyricsExcerpt || outputs.lyrics)?.trim());
   const vocalOnlyAction = Boolean((existingProject?.id || newProductionProjectIdRef.current)
     && (voiceSource === 'personal' && !shortVoiceSong ? mediaUrls.audio : outputs.lyrics?.trim()));
@@ -7018,6 +7025,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             genres={ALL_GENRES} projectGenre={quickMode ? quickGenre : style}
             onOpenAdvancedVocals={quickMode ? undefined : openAdvancedVocalSettings}
             onContinueToSong={() => document.getElementById('studio-song-brief')?.focus()}
+            generationBusy={isGenerating || generatingMedia.vocals || isSavingProject}
+            onVoiceEditingChange={setEditingVoiceSample}
             references={songReferences.length ? songReferences : referenceSongUrl ? [{ url: referenceSongUrl, name: 'Saved song reference' }] : []}
             onReferencesChange={items => { setSongReferences(items); setReferenceSongUrl(items[0]?.url || null); }}
             voiceSource={voiceSource} onVoiceSourceChange={source => { setVoiceSource(source); setVoiceStyle(source === 'personal' ? 'cloned' : 'singer'); }}
@@ -7036,9 +7045,19 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
         <section className="studio-arrangement-card" aria-labelledby="studio-arrangement-heading">
           <header>
-            <h2 id="studio-arrangement-heading">{outputFormat === 'music' ? 'Arrange and create' : 'Set up your project'}</h2>
+            <h2 id="studio-arrangement-heading">{outputFormat === 'music' ? 'Create your song' : 'Set up your project'}</h2>
             <p>{outputFormat === 'music' ? 'Describe the song, choose the genre and outputs, then start generation.' : 'Enter your brief and choose the outputs you want to create.'}</p>
           </header>
+          {outputFormat === 'music' && (!quickMode || quickOutcome !== 'song-draft') && (
+            <div className="studio-song-voice-summary">
+              <div><strong>{voiceSource === 'studio' ? 'Studio performer' : activeSampleName || 'My Voice'}</strong>
+                <span>{voiceSource === 'studio' ? 'Full-song vocal'
+                  : needsSongVoice ? 'Choose a saved sample or add one'
+                  : shortVoiceSong ? 'Full song in your voice' : 'Short vocal take'}</span>
+              </div>
+              <button type="button" onClick={openSongVoiceSettings} disabled={isGenerating || generatingMedia.vocals}>Review voice</button>
+            </div>
+          )}
           {outputFormat === 'music' && <details className="studio-own-lyrics">
             <summary>{personalLyricsExcerpt.trim() ? 'Using your lyrics' : 'Use my own lyrics (optional)'}</summary>
             <label>Your lyrics
@@ -7149,10 +7168,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 ) : (
                   <>
                     <Sparkles size={18} />
-                    <span>{quickSongNeedsVoice ? 'Set up my voice'
+                    <span>{editingVoiceSample && quickOutcome !== 'song-draft' ? 'Finish voice setup first'
+                      : quickSongNeedsVoice ? 'Set up my voice'
                       : quickOutcome === 'song-draft' ? 'Create Draft'
                       : shortVoiceSong ? (quickOutcome === 'full-package' ? 'Create package in my voice' : 'Create song in my voice')
-                      : voiceSource === 'personal' && quickOutcome !== 'full-package' ? 'Create song with short vocal'
+                      : voiceSource === 'personal' ? (quickOutcome === 'full-package' ? 'Create package with short vocal' : 'Create song with short vocal')
                       : quickOutcome === 'full-package' ? (creatorMode === 'creator' ? 'Create Full Project' : 'Create Full Package') : 'Create Song'}</span>
                   </>
                 )}
@@ -7164,9 +7184,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre)?.hint && <>
                   {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre).hint} Tempo and lyric language are adjustable in Advanced.{' '}
                 </>}
-                {shortVoiceSong ? 'Studio uses your sample for the sung or rapped performance.' : voiceSource === 'personal'
-                  ? 'Your current voice mode supports a short sung or rapped take. Studio writes it from your brief unless you supply lyrics.'
-                  : 'The studio performer creates a vocal with matching music. Choose your performer under Vocals.'}
+                {quickOutcome !== 'song-draft' && 'Studio writes the lyrics from your brief unless you supply your own.'}
               </p>
             </div>
           ) : (
@@ -7443,6 +7461,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
                 <button
                   onClick={resumeRecoveredProduction}
+                  disabled={editingVoiceSample && recoveredProductionJob.settings?.includeVocals !== false}
                   style={{
                     border: 0,
                     borderRadius: '9px',

@@ -180,6 +180,11 @@ test.describe('release smoke checks', () => {
       await expect(vocals.getByRole('button', { name: 'Studio performer' })).toHaveAttribute('aria-pressed', 'true');
       await vocals.getByLabel('Performer style').selectOption('rapper-young');
       await vocals.getByRole('button', { name: 'My voice' }).click();
+      if (shortVoiceSongs) {
+        await expect(vocals.getByText('My Voice can create a short sung or rapped take.', { exact: false })).toHaveCount(0);
+      } else {
+        await expect(vocals.getByText('My Voice can create a short sung or rapped take.', { exact: false })).toBeVisible();
+      }
       await vocals.getByRole('button', { name: 'Review sample' }).click();
       await expect(vocals.getByRole('button', { name: 'Save and use sample' })).toBeDisabled();
       await vocals.getByLabel(/I listened/).check();
@@ -188,6 +193,8 @@ test.describe('release smoke checks', () => {
       await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
       await expect(vocals.getByLabel('Lyrics for this take')).toHaveCount(0);
       await vocals.getByRole('button', { name: 'Add a new sample' }).click();
+      await expect(vocals.getByRole('region', { name: 'Make a voice sample' })).toBeVisible();
+      await expect(vocals.getByText(/Saved voice samples \(/)).toHaveCount(0);
       if (browserName === 'chromium' && shortVoiceSongs) {
         await vocals.getByRole('button', { name: 'Record voice sample' }).click();
         await expect(vocals.getByRole('alert')).toContainText('Microphone access is blocked');
@@ -242,7 +249,7 @@ test.describe('release smoke checks', () => {
       await expect(page.getByRole('alert')).toHaveText('Temporary preparation failure');
       await save.click();
       if (shortVoiceSongs) {
-        await expect(vocals.getByText('Using Hook.mp3.', { exact: true })).toBeVisible();
+        await expect(vocals.getByText('Hook.mp3 · Full-song voice', { exact: true })).toBeVisible();
         await expect(page.getByLabel('Lyrics for this take')).toHaveCount(0);
         await expect.poll(() => recordingOptions).toMatchObject({ sourceKind: 'short-voice', consentConfirmed: true, listenedAndApproved: true });
       } else await expect(page.getByLabel('Listen to the prepared voice sample')).toBeVisible();
