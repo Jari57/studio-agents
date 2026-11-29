@@ -8,7 +8,7 @@ const orchestrator = readFileSync(new URL('../src/components/StudioOrchestratorV
 const studio = readFileSync(new URL('../src/components/StudioView.jsx', import.meta.url), 'utf8');
 
 test('full studio-voice songs render one performance instead of unrelated beat and vocal jobs', () => {
-  assert.match(orchestrator, /const coherentSongRun = requestedScope\.finalMix/);
+  assert.match(orchestrator, /const coherentSongRun = outputFormat === 'music' && requestedScope\.finalMix/);
   assert.match(orchestrator, /currentSelectedAgents\.audio && !coherentSongRun/);
   assert.match(orchestrator, /replacedSongSource\('vocals', data/);
   const replacement = replacedSongSource('vocals', { audioUrl: 'vocal', instrumentalUrl: 'matched-beat', mixedAudioUrl: 'song' }, 'take');

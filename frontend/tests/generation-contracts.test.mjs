@@ -166,6 +166,8 @@ test('production recovery cannot import another project or an unassigned old job
   assert.equal(productionJobMatchesProject(null, 'new-project'), false);
   assert.equal(productionJobMatchesProject({ projectId: 'same' }, 'same'), true);
   assert.equal(productionJobMatchesProject({ projectId: null }, null), true);
+  assert.equal(productionJobMatchesProject({ projectId: null, id: 'prod_run' }, 'prod_run'), true);
+  assert.equal(productionJobMatchesProject({ projectId: 'other', id: 'prod_run' }, 'prod_run'), false);
   const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
   const recovery = source.slice(source.indexOf('const recover = async'), source.indexOf('const resumeRecoveredProduction'));
   // The recovery check may only OFFER a resume. Eagerly restoring outputs

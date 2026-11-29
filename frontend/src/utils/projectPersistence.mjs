@@ -1,3 +1,5 @@
+import { keptProjectAssets } from './projectRestore.mjs';
+
 // Keep cloud writes out of React state updaters. A rejected/failed save must not
 // prevent a later retry, and each account/project has its own serial queue.
 export function createProjectSaveQueue() {
@@ -41,7 +43,7 @@ export function mergeGeneratedProject(current, incoming, baseline = {}) {
   }
   // Assets are append/merge here, never a destructive snapshot replacement.
   // Text sharing a prefix or alternate versions of the same media remain intact.
-  return { ...merged, id: current.id, assets, syncedAt: current.syncedAt, serverRevision: current.serverRevision };
+  return { ...merged, id: current.id, assets: keptProjectAssets(merged, assets), syncedAt: current.syncedAt, serverRevision: current.serverRevision };
 }
 
 // Only replace fields still equal to what was submitted. An upload or response
@@ -51,9 +53,9 @@ export function applySavedProjectRevision(current, submitted, persisted, acknowl
   const result = mergeFields(current, persisted, submitted);
   const submittedAssets = new Map((submitted.assets || []).filter(a => a?.id).map(a => [a.id, a]));
   const persistedAssets = new Map((persisted.assets || []).filter(a => a?.id).map(a => [a.id, a]));
-  result.assets = (current.assets || []).map(asset => persistedAssets.has(asset?.id)
+  result.assets = keptProjectAssets(result, (current.assets || []).map(asset => persistedAssets.has(asset?.id)
     ? mergeFields(asset, persistedAssets.get(asset.id), submittedAssets.get(asset.id))
-    : asset);
+    : asset));
   if (acknowledgedAt && (!current.syncedAt || acknowledgedAt > current.syncedAt)) result.syncedAt = acknowledgedAt;
   if (revision && (!current.syncedAt || acknowledgedAt >= current.syncedAt)) result.serverRevision = revision;
   return result;
@@ -103,6 +105,7 @@ export function prepareProjectConflictRebase(remote, local, baseline) {
     else if (!equal(original, asset)) conflicts.push(`assets.${asset.id || 'unidentified'} was removed in another session`);
     // An unchanged old asset removed remotely stays removed.
   }
+  project.assets = keptProjectAssets(project);
   return { project: conflicts.length ? null : project, conflicts };
 }
 

@@ -93,6 +93,7 @@ const { projectRevision, canonicalProjectSnapshot, nextProjectTimestampMs } = re
 const { generateMusicalVocal, generateShortVoiceSong, shortVoiceModelFor, verifyShortVoiceModel, separateSongStems, separateVocal } = require('./services/musicalVocalService');
 const { ownedAudioAsset, readOwnedAudio, approvedSingingReference, personalLyricsError } = require('./services/voiceReferences');
 const { mountSingingReferenceRoutes } = require('./services/singingReferenceRoutes');
+const { decodeStorageDataUrl } = require('./services/storageDataUrl');
 const { analyzeSongReferences } = require('./services/songReferenceAnalysis');
 const { readRemoteMedia } = require('./services/safeMediaDownload');
 const { analyzeMusicBeats } = require('./services/beatDetectionService');
@@ -475,10 +476,7 @@ async function uploadToStorage(fileData, userId, fileName, mimeType = 'audio/mpe
       // Download from URL
       buffer = await readRemoteMedia(fileData);
     } else if (fileData.startsWith('data:')) {
-      // Handle data URLs (data:audio/mpeg;base64,...) — use regex to safely extract base64
-      const match = fileData.match(/^data:[^;]+;base64,(.+)$/s);
-      if (!match) throw new Error('Invalid data URI — missing base64 payload');
-      buffer = Buffer.from(match[1], 'base64');
+      buffer = decodeStorageDataUrl(fileData);
     } else {
       buffer = Buffer.from(fileData, 'base64');
     }

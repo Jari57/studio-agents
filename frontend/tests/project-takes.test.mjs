@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { projectTakes } from '../src/utils/projectTakes.mjs';
+import { projectTakes, removeEarlierProjectTake } from '../src/utils/projectTakes.mjs';
+import { applySavedProjectRevision, mergeGeneratedProject, prepareProjectConflictRebase } from '../src/utils/projectPersistence.mjs';
 import { defaultProducerMix } from '../src/utils/producerSession.mjs';
 
 test('project take comparison groups explicit performance IDs and preserves cleared tracks', () => {
@@ -26,6 +27,24 @@ test('the mixer prefers an arrangement render and falls back to the canonical ma
   const project = { mediaUrls: { mixedAudio: 'canonical' } };
   assert.equal(defaultProducerMix(mixes, project, 'layout').audioUrl, 'rendered');
   assert.equal(defaultProducerMix(mixes, project, 'other').audioUrl, 'canonical');
+});
+
+test('removing an earlier take preserves current audio and stays removed through project saves', () => {
+  const oldAssets = ['vocal', 'beat', 'master'].map(type => ({
+    id: `old-${type}`, type, audioUrl: `old-${type}.wav`, metadata: { performanceId: 'old' },
+  }));
+  const project = {
+    id: 'song', mediaUrls: { vocals: 'current.wav', audio: null, mixedAudio: null },
+    assets: [...oldAssets, { id: 'cover', type: 'image' }],
+  };
+  assert.throws(() => removeEarlierProjectTake(project, 'current'));
+  assert.throws(() => removeEarlierProjectTake({ ...project, sessionState: { tracks: [{ assetId: 'old-beat' }] } }, 'old'), /in use/);
+  const updated = removeEarlierProjectTake(project, 'old');
+  const confirmed = applySavedProjectRevision(project, updated, updated, '2026-11-28', 'rev');
+  assert.deepEqual(confirmed.assets.map(asset => asset.id), ['cover']);
+  assert.equal(projectTakes(confirmed)[0].vocal, 'current.wav');
+  assert.deepEqual(mergeGeneratedProject(confirmed, project, project).assets, confirmed.assets);
+  assert.deepEqual(prepareProjectConflictRebase(project, updated, project).project.assets, confirmed.assets);
 });
 
 test('automatic mixer selection skips a rejected short master and keeps it if all takes fail', () => {

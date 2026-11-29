@@ -27,7 +27,7 @@ import { LATIN_SONG_GENRES, LATIN_GENRE_PRESETS, detectLatinGenre } from '../uti
 import { collectProjectExport, downloadVerifiedMedia } from '../utils/projectExport.mjs';
 import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, replacedSongSource } from '../utils/songSession.mjs';
 import { accountStorage, accountRequestHeaders } from '../utils/accountStorage.mjs';
-import { vocalGenerationRequest, requestVocalGeneration, vocalTakeAsset, projectWithVocalTake } from '../utils/vocalGeneration.mjs';
+import { vocalGenerationRequest, requestVocalGeneration, vocalTakeAsset, projectWithVocalTake, projectWithCurrentVocal, projectWithAlternateVocal } from '../utils/vocalGeneration.mjs';
 import { productionScope, productionPrerequisiteError, unfinishedProductionSteps, mergeCurrentMedia, artworkRequestPrompt, artworkDirectionRequest, confirmProjectSave as confirmCloudProjectSave, currentRunLyrics } from '../utils/productionIntegrity.mjs';
 import { restoreProductionConfig, withProductionConfig, mergeProductionAssets } from '../utils/productionProjectConfig.mjs';
 import { generationFailureMessage } from '../utils/generationErrors.mjs';
@@ -2275,6 +2275,11 @@ export default function StudioOrchestratorV2({
   
   const [selectedAgents, setSelectedAgents] = useState(() => restoreProductionConfig(existingProject).selectedAgents);
   const productionAssetIdentityRef = useRef(new Map());
+  const newProductionProjectIdRef = useRef(null);
+  const generatedVocalAssetRef = useRef(null);
+  const [unsavedAlternateVocal, setUnsavedAlternateVocal] = useState(null);
+  const activeVocalProjectRef = useRef(null);
+  activeVocalProjectRef.current = existingProject?.id || null;
   
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatingSlots, setGeneratingSlots] = useState({
@@ -2364,8 +2369,8 @@ export default function StudioOrchestratorV2({
   const [quickOutcome, setQuickOutcome] = useState(() => restoreProductionConfig(existingProject).quickOutcome);
   // Every save path stamps the same project configuration and reuses the same
   // take's asset identity. Saving is not a request to produce another version.
-  function confirmProjectSave(save, project) {
-    const configured = withProductionConfig(project, { selectedAgents, quickMode, quickOutcome, quickGenre });
+  function confirmProjectSave(save, project, agentSelection = selectedAgents) {
+    const configured = withProductionConfig(project, { selectedAgents: agentSelection, quickMode, quickOutcome, quickGenre });
     const snapshot = { ...JSON.parse(currentSongSignatureRef.current || '{}'), session: currentSongSessionRef.current,
       outputs: { ...outputsRef.current }, mediaUrls: { ...(configured.mediaUrls || mediaUrlsRef.current) } };
     const savedSignature = songStateSignature(snapshot);
@@ -2696,6 +2701,10 @@ export default function StudioOrchestratorV2({
     productionJobIdRef.current = null;
     productionRunKeyRef.current = null;
     productionJobRevisionRef.current = 0;
+    newProductionProjectIdRef.current = null;
+    generatedVocalAssetRef.current = null;
+    setUnsavedAlternateVocal(null);
+    mediaDurabilityRef.current = { audio: true, vocals: true, mixedAudio: true };
     pipelineStepsRef.current = [];
     outputsRef.current = { lyrics: null, audio: null, visual: null, video: null };
     mediaUrlsRef.current = { audio: null, image: null, video: null, vocals: null, lyricsVocal: null, mixedAudio: null };
@@ -2969,11 +2978,15 @@ export default function StudioOrchestratorV2({
   // Check if there's any generated content that hasn't been saved
   const hasUnsavedContent = () => {
     const hasContent = Object.values(safeOutputs).some(Boolean) || Object.values(safeMediaUrls).some(Boolean);
-    return hasContent && !isSaved;
+    return Boolean(unsavedAlternateVocal) || (hasContent && !isSaved);
   };
   
   // Handle close with unsaved work check
   const handleCloseWithCheck = () => {
+    if (vocalCreationInFlightRef.current || savingProjectRef.current) {
+      toast('Keep this project open while the vocal or save finishes.', { id: 'orch-save-in-progress' });
+      return;
+    }
     if (hasUnsavedContent()) {
       setShowExitConfirm(true);
     } else {
@@ -3341,8 +3354,11 @@ export default function StudioOrchestratorV2({
   // offering to resume AND any run this orchestrator started but did not
   // finish, so neither can resurface as a banner in the new orchestrator.
   const startFreshProject = useCallback(async () => {
+    if (vocalCreationInFlightRef.current || savingProjectRef.current) return;
     const offered = recoveredProductionJob;
     const inFlightId = productionJobIdRef.current;
+    newProductionProjectIdRef.current = null;
+    setUnsavedAlternateVocal(null);
     setRecoveredProductionJob(null);
     onSwitchProject?.(null);
     const targets = [];
@@ -3466,6 +3482,10 @@ export default function StudioOrchestratorV2({
   } = {}) => {
     // PREVENT DUPLICATE CALLS
     if (!mountedRef.current || isGenerating || savingProjectRef.current || retryStepLock.current) return;
+    if (vocalCreationInFlightRef.current || unsavedAlternateVocal) {
+      toast('Finish or save the current vocal take before starting another production.', { id: 'orch-pending-vocal' });
+      return;
+    }
 
     // A fresh run clears previous media. Reject unmet prerequisites before
     // clearing that work or purchasing a description/another media output.
@@ -3559,7 +3579,7 @@ export default function StudioOrchestratorV2({
     
     const currentSelectedAgents = requestedAgents;
     const requestedScope = productionScope(currentSelectedAgents, includeVocals);
-    const coherentSongRun = requestedScope.finalMix
+    const coherentSongRun = outputFormat === 'music' && requestedScope.finalMix
       && (shortVoiceSong || (voiceSource !== 'personal' && voiceStyle !== 'cloned'));
     
     const activeSlots = Object.entries(currentSelectedAgents).filter(([, v]) => v);
@@ -3993,7 +4013,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       const lyricsForVocals = currentRunLyrics(freshGeneration, lyricsResult, outputsRef.current.lyrics, outputs.lyrics);
       const alreadyHasVocals = !!(mediaUrlsRef.current.vocals || mediaUrlsRef.current.lyricsVocal);
       const pipelineBeatReady = !!mediaUrlsRef.current.audio;
-      if (requestedScope.vocals && lyricsForVocals && !pipelineBeatReady && !coherentSongRun) {
+      if (requestedScope.vocals && !alreadyHasVocals && !String(lyricsForVocals || '').trim()) {
+        updatePipelineStep('vocals', 'error', 'Lyrics did not finish. Finish the lyrics before generating a vocal.');
+      } else if (requestedScope.finalMix && lyricsForVocals && !pipelineBeatReady && !coherentSongRun) {
         // Keep dependent generation honest: an unaligned vocal take is not a
         // successful Full Package result. Preserve the lyrics/artwork and let
         // the user retry the failed beat before spending on dependent stages.
@@ -4007,14 +4029,14 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         if (vocalCreated && (mediaUrlsRef.current.vocals || mediaUrlsRef.current.lyricsVocal) && mediaDurabilityRef.current.vocals !== false) {
           updatePipelineStep('vocals', 'done');
         } else if (!vocalCreated) {
-          updatePipelineStep('vocals', 'error', 'The new vocal take did not finish. Retry vocals before continuing.');
+          updatePipelineStep('vocals', 'error', lastAudioErrorRef.current || 'The new vocal take did not finish. Retry vocals before continuing.');
         } else if (mediaUrlsRef.current.vocals || mediaUrlsRef.current.lyricsVocal) {
           updatePipelineStep('vocals', 'error', 'The vocal was created but could not be saved to cloud storage. Download it now, then retry cloud save.');
         } else {
           updatePipelineStep('vocals', 'error');
         }
         devLog('[Pipeline] Vocals complete (dry)');
-        if (!vocalCreated) throw new Error('The new vocal take did not finish. Existing audio was preserved. Retry vocals before continuing.');
+        if (!vocalCreated) throw new Error(lastAudioErrorRef.current || 'The new vocal take did not finish. Existing audio was preserved.');
       }
 
       // ═══ FINAL MIX CHECK ═══
@@ -4079,6 +4101,14 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       }
       
       toast.dismiss('gen-all');
+      let vocalProjectSaved = false;
+      const recoveredVocalNeedsSave = resumeJob && pipelineStepsRef.current.some(step => step.id === 'vocals' && step.status !== 'done');
+      if ((!existingProject?.id || recoveredVocalNeedsSave) && requestedScope.vocals
+        && hasVocals && mediaDurabilityRef.current.vocals !== false) {
+        vocalProjectSaved = await handleCreateProjectRef.current?.({ automatic: true, agentSelection: currentSelectedAgents });
+        updatePipelineStep('vocals', vocalProjectSaved ? 'done' : 'error',
+          vocalProjectSaved ? '' : 'The vocal was created but could not be added to the project. Retry saving the take.');
+      }
       const failedSteps = unfinishedProductionSteps(pipelineStepsRef.current);
       if (failedSteps.length > 0) {
         await checkpointCurrentProduction({
@@ -4099,7 +4129,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           lastError: ''
         });
         setRecoveredProductionJob(null);
-        toast.success(completionMessage);
+        toast.success(vocalProjectSaved ? 'Production is ready and saved to your projects.' : completionMessage);
         Analytics.featureUsed(includeVocals ? 'full_song_pipeline' : 'song_draft_pipeline');
       }
       
@@ -4531,8 +4561,20 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
 
   const vocalCreationInFlightRef = useRef(false);
-  const handleGenerateVocals = async (directInput = null, { useCheckpointKey = false } = {}) => {
+  async function saveAlternateVocal(take) {
+    const projectId = activeVocalProjectRef.current;
+    const saved = await handleCreateProjectRef.current?.({ automatic: true, alternateTake: take });
+    if (mountedRef.current && auth.currentUser?.uid === storageOwner && activeVocalProjectRef.current === projectId) {
+      setUnsavedAlternateVocal(saved ? null : take);
+    }
+    return saved === true;
+  }
+
+  const handleGenerateVocals = async (directInput = null, { useCheckpointKey = false, alternate = false } = {}) => {
     if (vocalCreationInFlightRef.current) return false;
+    if (alternate && (isGenerating || savingProjectRef.current || unsavedAlternateVocal)) return false;
+    const requestedProjectId = activeVocalProjectRef.current;
+    lastAudioErrorRef.current = '';
     expandSection('lyrics');
     expandSection('vocalEngine');
     if (!auth?.currentUser) { toast.error('Please sign in to generate vocals'); return false; }
@@ -4541,6 +4583,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     if (selection.blocked) {
       setShowAssets(true);
       toast.error(personalVoiceStatus.detail, { id: 'orch-voice-required' });
+      return false;
+    }
+    if (alternate && selection.voiceSource === 'personal' && !shortVoiceSong) {
+      toast.error('Choose a saved short voice sample or a studio performer to create a full alternate song.');
       return false;
     }
     try {
@@ -4553,7 +4599,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         speakerUrl: voiceSampleUrl, elevenLabsVoiceId: clonedVoiceId || elevenLabsVoiceId,
         referenceSongUrl: selection.voiceSource === 'studio' ? referenceSongUrl || null : null,
         songReferences: songReferences.map(ref => ({ ...(ref.assetId ? { assetId: ref.assetId } : {}), url: ref.url })),
-        backingTrackUrl: shortVoiceSong ? null : mediaUrlsRef.current.audio || null,
+        backingTrackUrl: alternate || shortVoiceSong ? null : mediaUrlsRef.current.audio || null,
       });
       vocalCreationInFlightRef.current = true;
       setGeneratingMedia(prev => ({ ...prev, vocals: true }));
@@ -4563,7 +4609,18 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       // submissions retain their checkpoint key for duplicate-submit protection.
       if (!useCheckpointKey) headers['Idempotency-Key'] = `vocal-take-${crypto.randomUUID()}`;
       const data = await requestVocalGeneration(BACKEND_URL, { request, headers });
-      if (!mountedRef.current || auth.currentUser?.uid !== storageOwner) return false;
+      if (!mountedRef.current || auth.currentUser?.uid !== storageOwner || activeVocalProjectRef.current !== requestedProjectId) return false;
+      if (alternate) {
+        if (data.isDurable === false || !data.instrumentalUrl || !data.mixedAudioUrl) {
+          throw new Error('The alternate did not return saved vocals, accompaniment, and a master. Your current song is still active.');
+        }
+        const take = vocalTakeAsset(data, {
+          id: `vocal-${data.performanceId || crypto.randomUUID()}`, title: 'Alternate vocal take', content: request.prompt,
+          settings: { ...request, voiceSource: selection.voiceSource, voiceStyle: selection.voiceStyle, shortVoiceSong },
+        });
+        toast.dismiss('gen-vocals');
+        return await saveAlternateVocal(take);
+      }
       const replacement = replacedSongSource('vocals', data, crypto.randomUUID());
       setActivePerformance(replacement.performance);
       setFinalMixPreview(null);
@@ -4575,27 +4632,37 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       setMediaUrls(prev => ({ ...prev, ...replacement.media }));
       setGenerationProviders(prev => ({ ...prev, vocals: data.provider || 'ai',
         ...(data.instrumentalUrl ? { audio: data.provider || 'ai' } : {}) }));
+      outputsRef.current = { ...outputsRef.current, vocals: request.prompt };
       setOutputs(prev => ({ ...prev, vocals: request.prompt }));
+      const vocalAsset = vocalTakeAsset(data, { id: `vocal-${replacement.performance?.id || crypto.randomUUID()}`,
+        content: request.prompt, settings: { ...request, voiceSource: selection.voiceSource,
+          voiceStyle: selection.voiceStyle, personalLyricsExcerpt, shortVoiceSong } });
+      generatedVocalAssetRef.current = vocalAsset;
       let saved = data.isDurable !== false;
-      if (existingProject && (onSaveToProject || onCreateProject)) {
-        const vocalAsset = vocalTakeAsset(data, { id: `vocal-${crypto.randomUUID()}`,
-          content: request.prompt, settings: { ...request, voiceSource: selection.voiceSource,
-            voiceStyle: selection.voiceStyle, personalLyricsExcerpt } });
+      if (!saved) lastAudioErrorRef.current = 'The vocal was created but could not be saved to cloud storage. Download it before closing.';
+      if (saved && existingProject && (onSaveToProject || onCreateProject)) {
         try {
           const updated = projectWithVocalTake(existingProject, vocalAsset);
           await confirmProjectSave(onSaveToProject || onCreateProject, updated);
           setIsSaved(true);
         } catch (saveError) {
-          saved = false; setIsSaved(false); mediaDurabilityRef.current.vocals = false;
+          saved = false; setIsSaved(false);
+          lastAudioErrorRef.current = 'The vocal was created but could not be added to the project. Retry saving the take.';
           toast.error(saveError.message || 'Vocal created but cloud save failed.', { id: 'orch-vocal-save' });
         }
       }
+      if (saved && !existingProject && !useCheckpointKey) {
+        saved = await handleCreateProjectRef.current?.({ automatic: true }) === true;
+        if (!saved) lastAudioErrorRef.current = 'The vocal was created but could not be added to the project. Retry saving the take.';
+      }
       if (!saved) toast.error('Vocal created, but cloud save did not finish. Download it and retry saving.', { id: 'gen-vocals' });
-      else toast.success('Vocal ready with its matching accompaniment and master.', { id: 'gen-vocals' });
+      else if (useCheckpointKey) toast.dismiss('gen-vocals');
+      else toast.success('Vocal take saved to this project.', { id: 'gen-vocals' });
       return saved;
     } catch (error) {
       console.error('[Orchestrator] Vocal generation error:', error);
-      toast.error(error.message || 'Vocal generation failed', { id: 'gen-vocals' });
+      lastAudioErrorRef.current = error.message || 'Vocal generation failed';
+      toast.error(lastAudioErrorRef.current, { id: 'gen-vocals' });
       return false;
     } finally {
       vocalCreationInFlightRef.current = false;
@@ -6437,8 +6504,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
   };
 
   // One awaited save path serves explicit save, project switching and regeneration.
-  const handleCreateProject = async () => {
+  const handleCreateProject = async ({ automatic = false, agentSelection = selectedAgents, alternateTake = unsavedAlternateVocal } = {}) => {
     if (savingProjectRef.current) return false;
+    const outputs = outputsRef.current;
+    const mediaUrls = mediaUrlsRef.current;
     devLog('[Orchestrator] handleCreateProject called');
     devLog('[Orchestrator] existingProject:', existingProject?.id);
     devLog('[Orchestrator] outputs:', JSON.stringify(outputs, null, 2));
@@ -6480,7 +6549,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           agent: agent?.name || slot.subtitle,
           content: contentStr,
           snippet: contentStr.substring(0, 100),
-          audioUrl: slot.key === 'audio' ? (mediaUrls.audio || null) : (slot.key === 'lyrics' ? (mediaUrls.vocals || null) : null),
+          audioUrl: slot.key === 'audio' ? (mediaUrls.audio || null) : null,
           imageUrl: slot.key === 'visual' ? (formatImageSrc(mediaUrls.image) || null) : null,
           videoUrl: slot.key === 'video' ? (mediaUrls.video || null) : null,
           date: new Date().toLocaleDateString(),
@@ -6535,9 +6604,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     }
     
     // Use existing project ID if updating, otherwise create new
-    const projectId = existingProject?.id || crypto.randomUUID();
+    const projectId = existingProject?.id || (newProductionProjectIdRef.current ||= productionJobIdRef.current || crypto.randomUUID());
     
-    const project = {
+    const project = projectWithCurrentVocal({
       id: projectId,
       name: projectName || existingProject?.name || songIdea || 'Untitled Project',
       songIdea: songIdea, // Preserve the prompt/idea separately
@@ -6557,14 +6626,16 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       date: existingProject?.date || new Date().toLocaleDateString(),
       createdAt: existingProject?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
-      agents: Object.values(selectedAgents).filter(Boolean).map(id => {
+      agents: Object.values(agentSelection).filter(Boolean).map(id => {
         const agent = AGENTS.find(a => a.id === id);
         return agent?.name || id;
       }),
       assets,
+      outputs,
       mediaUrls: { ...mediaUrls },
+      ...(existingProject?.sessionState ? { sessionState: existingProject.sessionState } : {}),
       coverImage: formatImageSrc(mediaUrls.image) || existingProject?.coverImage || null
-    };
+    }, generatedVocalAssetRef.current, `vocal-${currentSongSessionRef.current?.performance?.id || crypto.randomUUID()}`, existingProject?.mediaUrls);
     
     devLog('[Orchestrator] Project object:', JSON.stringify({
       id: project.id,
@@ -6584,8 +6655,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       setIsSavingProject(true);
       toast.loading('Saving your project to cloud…', { id: 'orch-project-save' });
       try {
-        await confirmProjectSave(saveCallback, project);
-        toast.success(`Saved ${project.assets.length} assets to "${project.name}"!`, { id: 'orch-project-save' });
+        const snapshot = alternateTake ? projectWithAlternateVocal(existingProject || project, alternateTake) : project;
+        await confirmProjectSave(payload => saveCallback(payload, { selectInitial: !automatic }), snapshot, agentSelection);
+        if (alternateTake && mountedRef.current) setUnsavedAlternateVocal(null);
+        toast.success(alternateTake ? 'Alternate saved. Open Project Canvas → Listen to your takes.'
+          : automatic ? `Vocal saved to "${project.name}".` : `Saved ${project.assets.length} assets to "${project.name}"!`, { id: 'orch-project-save' });
         if (!mountedRef.current) return true;
         // Mark as saved so exit check won't prompt
         setIsSaved(true);
@@ -6593,8 +6667,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           updatePipelineStep('image', 'done');
         }
         // Show save confirmation with option to preview
-        setShowCreateProject(false);
-        setShowSaveConfirm(true);
+        if (!automatic) {
+          setShowCreateProject(false);
+          setShowSaveConfirm(true);
+        }
         return true; // Don't close immediately - let user choose to preview or close
       } catch (err) {
         console.error('[Orchestrator] save callback error:', err);
@@ -6649,14 +6725,37 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
   const journeyMessage = quickJourney.message;
   const selectedDeliverables = GENERATOR_SLOTS.filter(slot => selectedAgents[slot.key]).map(slot => slot.title);
   const advancedJourneyMessage = selectedDeliverables.length
-    ? `Selected: ${selectedDeliverables.join(', ')}. Review your brief, create these outputs, then save the takes you want to keep.`
+    ? `Selected: ${selectedDeliverables.join(', ')}. Review your brief before generating. Vocal takes save to your project automatically.`
     : 'Choose the generators you want to use below.';
   const needsSongVoice = outputFormat === 'music' && voiceSource === 'personal' && !personalVoiceStatus.available;
+  const quickSongNeedsVoice = needsSongVoice && quickOutcome !== 'song-draft';
+  const quickCreateDisabled = isGenerating || (!quickSongNeedsVoice && !songIdea.trim());
+  const hasVocalLyrics = Boolean((outputFormat === 'music' && voiceSource === 'personal' && !shortVoiceSong
+    ? personalLyricsExcerpt : outputs.lyrics)?.trim());
+  const vocalOnlyAction = Boolean((existingProject?.id || newProductionProjectIdRef.current)
+    && (voiceSource === 'personal' && !shortVoiceSong ? mediaUrls.audio : outputs.lyrics?.trim()));
+  const voiceAction = auth.currentUser && !songVocalUrl ? {
+    label: vocalOnlyAction ? 'Create vocal take' : songIdea.trim() ? 'Create song with vocals' : 'Add a song idea',
+    busy: isGenerating || generatingMedia.vocals || isSavingProject,
+    unavailable: voiceSource === 'personal' && needsSongVoice,
+    run: () => {
+      if (vocalOnlyAction) void handleGenerateVocals();
+      else if (!songIdea.trim()) document.getElementById('studio-song-brief')?.focus();
+      else startQuickCreate('song');
+    },
+  } : null;
 
   const openSongVoiceSettings = () => {
-    const settings = document.getElementById('song-voice-settings');
-    if (settings) settings.open = true;
-    settings?.querySelector('summary')?.focus();
+    const heading = document.getElementById('song-voice-heading');
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: 'nearest' });
+  };
+
+  const openAdvancedVocalSettings = () => {
+    expandSection('vocalEngine');
+    const button = document.getElementById('advanced-vocal-settings');
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: 'nearest' });
   };
 
   const handleJourneyAction = () => {
@@ -6773,7 +6872,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   fresh from any state, not only after a project is loaded. */}
               {onSwitchProject && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); setShowProjectSwitcher(true); }}
+                  onClick={(e) => { e.stopPropagation(); if (!vocalCreationInFlightRef.current) setShowProjectSwitcher(true); }}
+                  disabled={generatingMedia.vocals || isSavingProject}
                   aria-label="Switch project"
                   style={{
                     background: "var(--studio-surface-alt, #e4e8dc)",
@@ -6830,7 +6930,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           WebkitOverflowScrolling: 'touch'
         }}
       >
-        <section
+        {(!quickMode || outputFormat !== 'music' || outputs.lyrics || mediaUrls.audio) && <section
           aria-label="Creation progress"
           style={{
             marginBottom: '10px',
@@ -6868,52 +6968,37 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               </div>
             ))}
           </div>
-        </section>
+        </section>}
         
-        {/* Input Section */}
-        <div style={{
-          background: "var(--studio-surface, #fbf8f1)",
-          borderRadius: '16px',
-          padding: isMobile ? '10px' : '16px',
-          marginBottom: '10px',
-          border: "1px solid var(--studio-border, #d8d5c9)",
-          boxShadow: "none"
-        }}>
-          {/* Mode Toggle */}
-          <div style={{
-            display: 'flex',
-            justifyContent: 'flex-end',
-            marginBottom: '8px'
-          }}>
-            <button
-              onClick={() => setQuickMode(!quickMode)}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: "var(--studio-sage, #566954)",
-                fontSize: '0.75rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                padding: '4px 8px',
-                borderRadius: '6px',
-                transition: 'all 0.2s'
-              }}
-            >
-              <Settings size={12} />
-              {quickMode ? 'Advanced Mode' : 'Quick Mode'}
-            </button>
-          </div>
+        <div className="studio-production-modes" role="group" aria-label="Production mode">
+            <button type="button" aria-pressed={quickMode} onClick={() => setQuickMode(true)}>Basic</button>
+            <button type="button" aria-pressed={!quickMode} onClick={() => setQuickMode(false)}>Advanced</button>
+        </div>
 
-          {outputFormat === 'music' && <SongReferencesPanel backendUrl={BACKEND_URL} getHeaders={getHeaders} initiallyOpen={Boolean(vocalEntry)}
+          {outputFormat === 'music' && <SongReferencesPanel key={auth.currentUser?.uid || 'guest'} backendUrl={BACKEND_URL} getHeaders={getHeaders}
             currentUid={() => auth.currentUser?.uid} accountId={auth.currentUser?.uid}
+            genres={ALL_GENRES} projectGenre={quickMode ? quickGenre : style}
+            onOpenAdvancedVocals={quickMode ? undefined : openAdvancedVocalSettings}
             references={songReferences.length ? songReferences : referenceSongUrl ? [{ url: referenceSongUrl, name: 'Saved song reference' }] : []}
             onReferencesChange={items => { setSongReferences(items); setReferenceSongUrl(items[0]?.url || null); }}
             voiceSource={voiceSource} onVoiceSourceChange={source => { setVoiceSource(source); setVoiceStyle(source === 'personal' ? 'cloned' : 'singer'); }}
             voiceStyle={voiceStyle} onVoiceStyleChange={setVoiceStyle}
+            voiceAction={quickMode ? undefined : voiceAction}
             personalReferenceId={personalReferenceId} onPersonalReferenceChange={reference => { setPersonalReferenceId(reference?.id || null); setVoiceSampleUrl(reference?.url || null); }}
+            alternateSong={songVocalUrl && outputs.lyrics ? {
+              busy: isGenerating || generatingMedia.vocals || isSavingProject,
+              canGenerate: voiceSource !== 'personal' || (shortVoiceSong && personalVoiceStatus.available),
+              unsavedTake: unsavedAlternateVocal,
+              create: () => handleGenerateVocals(null, { alternate: true }),
+              retrySave: () => saveAlternateVocal(unsavedAlternateVocal),
+            } : null}
             onLibraryChange={setSingingLibrary} lyricsExcerpt={personalLyricsExcerpt} onLyricsExcerptChange={setPersonalLyricsExcerpt} />}
+
+        <section className="studio-arrangement-card" aria-labelledby="studio-arrangement-heading">
+          <header>
+            <h2 id="studio-arrangement-heading">{outputFormat === 'music' ? 'Arrange and create' : 'Set up your project'}</h2>
+            <p>{outputFormat === 'music' ? 'Describe the song, choose the genre and outputs, then start generation.' : 'Enter your brief and choose the outputs you want to create.'}</p>
+          </header>
           {quickMode ? (
             /* ═══════ QUICK CREATE MODE ═══════ */
             <div className="quick-song-form">
@@ -6984,9 +7069,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               <button
                 className="quick-create-submit studio-primary-action"
                 onClick={() => {
-                  startQuickCreate();
+                  if (quickSongNeedsVoice) openSongVoiceSettings();
+                  else startQuickCreate();
                 }}
-                disabled={isGenerating || !songIdea.trim()}
+                disabled={quickCreateDisabled}
                 style={{
                   padding: '14px 28px',
                   borderRadius: '12px',
@@ -6995,12 +7081,12 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   color: vocalQuality === 'premium' ? "var(--studio-ink, #202724)" : "var(--studio-ink, #202724)",
                   fontWeight: '800',
                   fontSize: '1rem',
-                  cursor: isGenerating || !songIdea.trim() ? 'not-allowed' : 'pointer',
+                  cursor: quickCreateDisabled ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: '8px',
-                  opacity: !songIdea.trim() ? 0.5 : 1,
+                  opacity: quickCreateDisabled ? 0.5 : 1,
                   boxShadow: isGenerating ? 'none' : "none",
                   minHeight: '52px',
                   whiteSpace: 'nowrap',
@@ -7015,7 +7101,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 ) : (
                   <>
                     <Sparkles size={18} />
-                    <span>{quickOutcome === 'song-draft' ? 'Create Draft'
+                    <span>{quickSongNeedsVoice ? 'Set up my voice'
+                      : quickOutcome === 'song-draft' ? 'Create Draft'
                       : shortVoiceSong ? (quickOutcome === 'full-package' ? 'Create package in my voice' : 'Create song in my voice')
                       : voiceSource === 'personal' ? (quickOutcome === 'full-package' ? 'Create package with vocal take' : 'Create vocal take')
                       : quickOutcome === 'full-package' ? (creatorMode === 'creator' ? 'Create Full Project' : 'Create Full Package') : 'Create Song'}</span>
@@ -7030,7 +7117,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 </>}
                 {shortVoiceSong ? 'Your voice sample guides the sung or rapped performance and its matching music.' : voiceSource === 'personal'
                   ? 'My voice creates a short musical take of up to about a minute.'
-                  : 'The studio performer creates a vocal with matching music. Choose your performer in Song voice & references.'}
+                  : 'The studio performer creates a vocal with matching music. Choose your performer under Vocals.'}
               </p>
             </div>
           ) : (
@@ -7220,7 +7307,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           </div>
             </>
           )}
-        </div>
+        </section>
 
         {/* Activity Status Panel — shows during ANY individual generation */}
         {(() => {
@@ -7385,7 +7472,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                     {((step.endTime - step.startTime) / 1000).toFixed(1)}s
                   </span>
                 )}
-                {step.status === 'error' && ['beat-audio', 'vocals', 'image', 'video', 'mux', 'final'].includes(step.id) && (
+                {step.status === 'error' && ['beat-audio', 'vocals', 'image', 'video', 'mux', 'final'].includes(step.id)
+                  && (step.id !== 'vocals' || ((mediaUrls.vocals || mediaUrls.lyricsVocal)
+                    ? mediaDurabilityRef.current.vocals !== false : Boolean(outputs.lyrics?.trim()))) && (
                   <button
                     disabled={Boolean(retryingStep) || isGenerating}
                     onClick={async () => {
@@ -7399,7 +7488,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                         if (step.id === 'beat-audio') {
                           retrySucceeded = await handleGenerateAudio(outputs.audio);
                         } else if (step.id === 'vocals') {
-                          retrySucceeded = await handleGenerateVocals(outputs.lyrics);
+                          if (mediaUrlsRef.current.vocals || mediaUrlsRef.current.lyricsVocal) {
+                            retrySucceeded = mediaDurabilityRef.current.vocals !== false && await handleCreateProject({ automatic: true });
+                          } else if (outputsRef.current.lyrics?.trim()) {
+                            retrySucceeded = await handleGenerateVocals(outputsRef.current.lyrics);
+                          }
                         } else if (step.id === 'image') {
                           // The provider may have succeeded while cloud save failed.
                           // Recover that take without buying another image.
@@ -7443,7 +7536,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                       cursor: retryingStep === step.id ? 'not-allowed' : 'pointer'
                     }}
                   >
-                    {retryingStep === step.id ? 'Retrying…' : step.id === 'image' && mediaUrls.image ? 'Retry saving artwork' : 'Retry this step'}
+                    {retryingStep === step.id ? 'Retrying…'
+                      : step.id === 'image' && mediaUrls.image ? 'Retry saving artwork'
+                      : step.id === 'vocals' && (mediaUrls.vocals || mediaUrls.lyricsVocal) ? 'Retry saving vocals' : 'Retry this step'}
                   </button>
                 )}
                 {step.status === 'active' && step.startTime && (
@@ -7818,18 +7913,17 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         {/* ═══════════════════════════════════════════════════════════════ */}
         {/* VOCAL PERFORMANCE ENGINE — Premium Voice Production Suite       */}
         {/* ═══════════════════════════════════════════════════════════════ */}
-        {outputs.lyrics && (
+        {(outputFormat === 'music' || outputs.lyrics) && (
           <div style={{ marginTop: '6px', borderRadius: '14px', overflow: 'hidden', border: expandedSections.vocalEngine ? "1px solid var(--studio-border, #d8d5c9)" : "1px solid var(--studio-border, #d8d5c9)", background: expandedSections.vocalEngine ? "var(--studio-accent-soft, #f0ded2)" : "var(--studio-surface, #fbf8f1)", boxShadow: expandedSections.vocalEngine ? "none" : 'none' }}>
             {/* Vocal Engine Accordion Header */}
-            <button onClick={() => toggleSection('vocalEngine')} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '12px', padding: '13px 18px', background: 'transparent', border: 'none', cursor: 'pointer', color: "var(--studio-ink, #202724)", textAlign: 'left', WebkitTapHighlightColor: 'transparent', position: 'relative' }}>
+            <button id="advanced-vocal-settings" type="button" aria-expanded={expandedSections.vocalEngine} onClick={() => toggleSection('vocalEngine')} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '12px', padding: '13px 18px', background: 'transparent', border: 'none', cursor: 'pointer', color: "var(--studio-ink, #202724)", textAlign: 'left', WebkitTapHighlightColor: 'transparent', position: 'relative' }}>
               {expandedSections.vocalEngine && <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '2px', background: "linear-gradient(135deg, var(--studio-surface, #fbf8f1), var(--studio-accent-soft, #f0ded2))" }} />}
               <div style={{ width: '32px', height: '32px', borderRadius: '9px', background: expandedSections.vocalEngine ? "var(--studio-accent-soft, #f0ded2)" : "var(--studio-surface, #fbf8f1)", border: `1px solid ${expandedSections.vocalEngine ? "var(--studio-border, #d8d5c9)" : "var(--studio-border, #d8d5c9)"}`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <Mic size={15} color={expandedSections.vocalEngine ? "var(--studio-warning, #806023)" : "var(--studio-muted, #646c64)"} />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <span style={{ fontSize: '0.88rem', fontWeight: '700', color: expandedSections.vocalEngine ? "var(--studio-accent, #a34229)" : "var(--studio-muted, #646c64)" }}>Vocal Performance Engine</span>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: '3px', fontSize: '0.58rem', fontWeight: '700', color: "var(--studio-warning, #806023)", background: "var(--studio-accent-soft, #f0ded2)", padding: '2px 7px', borderRadius: '20px', border: "1px solid var(--studio-border, #d8d5c9)" }}><Zap size={8} />Premium</span>
+                  <span style={{ fontSize: '0.88rem', fontWeight: '700', color: expandedSections.vocalEngine ? "var(--studio-accent, #a34229)" : "var(--studio-muted, #646c64)" }}>Vocal controls</span>
                   {currentDelivery.ready.vocals && <span style={{ fontSize: '0.58rem', fontWeight: '700', color: "var(--studio-sage, #566954)", background: "var(--studio-surface-alt, #e4e8dc)", padding: '2px 7px', borderRadius: '20px', border: "1px solid var(--studio-border, #d8d5c9)" }}>✓ Vocals Ready</span>}
                 </div>
                 <p style={{ margin: '2px 0 0', fontSize: '0.72rem', color: "var(--studio-muted, #646c64)" }}>
@@ -7891,7 +7985,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   fontFamily: "'Georgia', 'Times New Roman', serif",
                   border: "1px solid var(--studio-border, #d8d5c9)"
                 }}>
-                  {outputs.lyrics}
+                  {outputs.lyrics || 'Your lyrics will appear here. You can set your voice before writing or generating lyrics.'}
                 </div>
               </div>
 
@@ -8004,7 +8098,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                       <Volume2 size={24} color="var(--studio-warning, #806023)" />
                     </div>
                     <span style={{ fontWeight: '600', color: "var(--studio-muted, #646c64)" }}>No vocal generated yet</span>
-                    <span style={{ fontSize: '0.75rem', color: "var(--studio-muted, #646c64)", maxWidth: '200px' }}>Configure your voice engine below, then hit Create Vocal</span>
+                    <span style={{ fontSize: '0.75rem', color: "var(--studio-muted, #646c64)", maxWidth: '200px' }}>
+                      {hasVocalLyrics ? 'Choose your voice, then create the vocal take.' : 'Set up your voice now. Add lyrics before creating a vocal take.'}
+                    </span>
                   </div>
                 )}
               </div>
@@ -8598,7 +8694,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   devLog('[Create Vocal Button] CLICKED!');
                   handleGenerateVocals();
                 }}
-                disabled={generatingMedia.vocals}
+                disabled={generatingMedia.vocals || !hasVocalLyrics}
                 style={{
                   padding: '12px 28px',
                   borderRadius: '12px',
@@ -8633,6 +8729,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
               {/* Copy Lyrics Button */}
               <button
+                disabled={!outputs.lyrics}
                 onClick={async () => {
                   try {
                     await navigator.clipboard.writeText(outputs.lyrics);
@@ -9928,7 +10025,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
             {/* New Project option */}
             <button
+              disabled={generatingMedia.vocals || isSavingProject}
               onClick={() => {
+                if (vocalCreationInFlightRef.current) return;
                 setShowProjectSwitcher(false);
                 if (hasUnsavedContent()) {
                   exitIntentRef.current = 'fresh';
@@ -9976,8 +10075,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 projects.filter(p => p && p.id).slice(0, 20).map(project => (
                   <button
                     key={project.id}
-                    disabled={isGenerating || isSavingProject}
+                    disabled={isGenerating || generatingMedia.vocals || isSavingProject}
                     onClick={async () => {
+                      if (vocalCreationInFlightRef.current) return;
                       if (project.id === existingProject?.id) return; // Already active
                       if (hasUnsavedContent()) {
                         if (!await handleCreateProject()) return;
@@ -10102,7 +10202,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               fontSize: '0.95rem',
               lineHeight: '1.5'
             }}>
-              You have {Object.values(safeOutputs).filter(Boolean).length + Object.values(safeMediaUrls).filter(Boolean).length} unsaved creations. Would you like to save before leaving?
+              {unsavedAlternateVocal ? 'Your alternate vocal take still needs to be saved before you leave.'
+                : 'You have unsaved changes. Would you like to save before leaving?'}
             </p>
             
             <div style={{ display: 'flex', gap: '12px', flexDirection: 'column' }}>

@@ -11,6 +11,15 @@ test('new projects default to a complete song without purchasing artwork or vide
   assert.equal(plan.includeVocals, true);
   assert.deepEqual(plan.agentSelection, { lyrics: 'ghost', audio: 'beat', visual: null, video: null });
 });
+test('Basic and Advanced share the visible vocal setup and Advanced controls can open before lyrics exist', () => {
+  const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
+  const input = source.slice(source.indexOf('aria-label="Production mode"'), source.indexOf('/* ═══════ QUICK CREATE MODE'));
+  assert.match(input, /setQuickMode\(true\)\}>Basic/);
+  assert.match(input, /setQuickMode\(false\)\}>Advanced/);
+  assert.match(input, /<SongReferencesPanel[\s\S]*onOpenAdvancedVocals=\{quickMode \? undefined : openAdvancedVocalSettings\}[\s\S]*\{quickMode \?/);
+  assert.match(source, /\{\(outputFormat === 'music' \|\| outputs.lyrics\) && \([\s\S]*?id="advanced-vocal-settings"/);
+  assert.match(source, /disabled=\{generatingMedia\.vocals \|\| !hasVocalLyrics\}/);
+});
 test('explicit legacy drafts and full packages retain their chosen deliverables', () => {
   assert.equal(quickProductionPlan('song-draft').includeVocals, false);
   assert.deepEqual(quickProductionPlan('full-package').agentSelection, {

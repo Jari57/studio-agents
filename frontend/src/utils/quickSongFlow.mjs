@@ -1,3 +1,5 @@
+import { productionJobMatchesProject } from './productionRecovery.mjs';
+
 // Quick creation describes deliverables, not a sequence the artist must manage.
 export function quickProductionPlan(outcome = 'song') {
   const fullPackage = outcome === 'full-package';
@@ -58,7 +60,7 @@ export function songDirectionBrief({ idea, genre, bpm, language, duration }) {
 
 export function recoveryOfferVisible(job, projectId, brief, hasStartedRun) {
   if (!job || hasStartedRun) return false;
-  if ((job.projectId || null) !== (projectId || null)) return false;
+  if (!productionJobMatchesProject(job, projectId)) return false;
   // An unassigned old run may be offered on an empty desk, but must not follow
   // an artist into a different idea. Nothing is deleted or cancelled here.
   return Boolean(projectId) || !String(brief || '').trim() || String(brief).trim() === String(job.prompt || '').trim();

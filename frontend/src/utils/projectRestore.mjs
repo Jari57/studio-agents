@@ -1,4 +1,6 @@
 const owns = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+export const keptProjectAssets = (project, assets = project.assets || []) => assets.filter(asset =>
+  !asset?.metadata?.performanceId || !owns(project.removedTakeIds || {}, asset.metadata.performanceId));
 export const isMasterAsset = asset => [asset?.type, asset?.metadata?.role]
   .some(value => /^(master|mix)$/i.test(String(value || '').trim()));
 const timestamp = asset => {
@@ -18,7 +20,9 @@ export function restoreProjectOutputs(project = {}) {
   const media = { ...(project.mediaUrls || {}) };
   const outputs = { ...(project.outputs || {}) };
   const put = (target, key, value) => { if (!owns(target, key) && value) target[key] = value; };
-  for (const asset of newestProjectAssets(project.assets)) {
+  for (const asset of newestProjectAssets(keptProjectAssets(project))) {
+    // Alternate performances belong to take history until the artist chooses to use them.
+    if (asset.metadata?.alternate === true) continue;
     if (['beat', 'audio'].includes(asset.type)) {
       put(media, 'audio', asset.audioUrl); put(outputs, 'audio', asset.content);
     }

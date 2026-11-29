@@ -77,7 +77,7 @@ test('canonical production assets integrate with history-preserving parent merge
 
 test('all save paths pass through config/identity wrapper; restore stays project-scoped and empty selection fails before clearing', () => {
   const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
-  assert.match(source, /function confirmProjectSave\(save, project\)[\s\S]*?withProductionConfig\(project, \{ selectedAgents, quickMode, quickOutcome, quickGenre \}\)/);
+  assert.match(source, /function confirmProjectSave\(save, project, agentSelection = selectedAgents\)[\s\S]*?withProductionConfig\(project, \{ selectedAgents: agentSelection, quickMode, quickOutcome, quickGenre \}\)/);
   assert.match(source, /return confirmCloudProjectSave\(save,[\s\S]*?mergeProductionAssets\(existingProject\?\.assets/);
   const restore = source.slice(source.indexOf('// Restore project settings'), source.indexOf('// Fetch saved voices from Firestore'));
   assert.match(restore, /setSelectedAgents\(productionConfig\.selectedAgents\)/);

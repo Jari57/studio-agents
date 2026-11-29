@@ -38,8 +38,14 @@ test('actual vocal preflight blocks unavailable identity before generation', () 
   const start = source.indexOf('    const selection = resolvePersonalVoiceSelection(', source.indexOf('const handleGenerateVocals'));
   const end = source.indexOf('    try {', start);
   assert.ok(start > 0 && end > start);
-  const guard = new Function('personalVoiceStatus', 'resolvePersonalVoiceSelection', 'voiceSource', 'voiceStyle', 'setShowAssets', 'toast', source.slice(start, end) + '\nreturn "allowed";');
-  for (const available of [true, false]) assert.equal(guard({ available, state: available ? 'available' : 'missing', detail: 'Check voice' }, resolvePersonalVoiceSelection, 'personal', 'cloned', () => {}, { error() {} }), available ? 'allowed' : false);
+  const guard = new Function('personalVoiceStatus', 'resolvePersonalVoiceSelection', 'voiceSource', 'voiceStyle', 'setShowAssets', 'toast', 'alternate', 'shortVoiceSong', source.slice(start, end) + '\nreturn "allowed";');
+  for (const [available, alternate, shortVoiceSong, expected] of [
+    [true, false, false, 'allowed'], [false, false, false, false],
+    [true, true, false, false], [true, true, true, 'allowed'],
+  ]) {
+    assert.equal(guard({ available, state: available ? 'available' : 'missing', detail: 'Check voice' },
+      resolvePersonalVoiceSelection, 'personal', 'cloned', () => {}, { error() {} }, alternate, shortVoiceSong), expected);
+  }
 });
 
 test('actual full-run preflight blocks paid personal singing, not artwork or completed recovery', () => {

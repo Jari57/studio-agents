@@ -43,6 +43,7 @@ import { projectWizardHint } from '../utils/projectWizard.mjs';
 import { LATIN_SONG_GENRES, detectLatinGenre } from '../utils/latinGenres.mjs';
 import { studioCreationCounts } from '../utils/studioCreationCounts.mjs';
 import { createProjectSaveQueue, mergeGeneratedProject, applySavedProjectRevision, replaceUploadedMedia, hasUnpersistedMedia, requireDurableSaveResult, projectSyncSignature, cloudProjectSnapshot, prepareProjectConflictRebase } from '../utils/projectPersistence.mjs';
+import { removeEarlierProjectTake } from '../utils/projectTakes.mjs';
 import { shouldUseNativeIAP } from '../utils/nativePlatform';
 import { purchaseProduct, restorePurchases } from '../utils/storeKit';
 import AccountBoundary from './AccountBoundary';
@@ -1270,7 +1271,7 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
   
   // Shared generated-project adapter: await the durable result and serialize
   // media completions. No cloud writes or toasts belong in React updaters.
-  async function saveOrchestratorProject(project, { uid, baseline, selectedId }) {
+  async function saveOrchestratorProject(project, { uid, baseline, selectedId, selectInitial = true }) {
     if (!project?.id) throw new Error('No project was selected for this save. Keep this page open and choose a project.');
     if (!uid || !auth?.currentUser) throw new Error('Your sign-in session is not ready to save. Keep this page open and sign in again before saving.');
     if (auth.currentUser.uid !== uid) throw new Error('The signed-in account changed while creating this output. Nothing was saved to the new account.');
@@ -1313,7 +1314,7 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
       setSelectedProject(currentSelection => {
         if (auth?.currentUser?.uid !== uid) return currentSelection;
         if (currentSelection?.id === project.id) return mergeGeneratedProject(currentSelection, localProject, mergeBaseline);
-        if (!currentSelection && !selectedId) return localProject;
+        if (selectInitial && !currentSelection && !selectedId) return localProject;
         return currentSelection;
       });
       const toSave = projectStateRef.current.projects.find(item => item.id === project.id);
@@ -1361,6 +1362,23 @@ function StudioView({ onBack, startWizard, startOrchestrator, startTour, initial
       setProjectsSyncing(false);
     }
   };
+
+  async function removeCanvasTake(projectId, takeId, uid) {
+    return orchestratorSaveQueueRef.current(`${uid}:${projectId}`, async () => {
+      if (!uid || auth?.currentUser?.uid !== uid || projectStateRef.current.uid !== uid) {
+        throw new Error('Sign in again to remove this take.');
+      }
+      const project = projectStateRef.current.projects.find(item => item.id === projectId);
+      if (!project) throw new Error('Reopen the project and try again.');
+      if (projectConflictPendingRef.current.has(`${uid}:${projectId}`)) {
+        throw new Error('Resolve the pending project save before removing a take.');
+      }
+      const updated = removeEarlierProjectTake(project, takeId);
+      if (!await saveProjectToCloud(uid, updated)) {
+        throw new Error('The take could not be removed. Review the project save error and try again.');
+      }
+    });
+  }
 
   // Note: localStorage save is handled by the useEffect with quota handling below
   
@@ -6415,6 +6433,10 @@ ABSOLUTE RULES (violating any = failure):
           <CanvasView
             selectedProject={selectedProject}
             setSelectedProject={setSelectedProject}
+            saveGeneratedVocal={project => saveOrchestratorProject(project, {
+              uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id,
+            })}
+            onRemoveTake={takeId => removeCanvasTake(selectedProject.id, takeId, user?.uid)}
             projects={projects}
             setProjects={setProjects}
             canvasPreviewAsset={canvasPreviewAsset}
@@ -8316,7 +8338,7 @@ ABSOLUTE RULES (violating any = failure):
 
                   {isVocalLab && <div className="generation-actions">
                     <button type="button" className="btn-pill primary" onClick={() => openPersonalVocalWorkflow(activeAgentPrompt)}>
-                      <Mic size={16} /> Use my voice
+                      <Mic size={16} /> Make a song with my voice
                     </button>
                   </div>}
 
@@ -14194,11 +14216,11 @@ ABSOLUTE RULES (violating any = failure):
             onSwitchProject={(project) => {
               setSelectedProject(project);
             }}
-            onSaveToProject={project => saveOrchestratorProject(project, {
-              uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id
+            onSaveToProject={(project, options) => saveOrchestratorProject(project, {
+              uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id, selectInitial: options?.selectInitial
             })}
-            onCreateProject={project => saveOrchestratorProject(project, {
-              uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id
+            onCreateProject={(project, options) => saveOrchestratorProject(project, {
+              uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id, selectInitial: options?.selectInitial
             })}
             onUpdateCreations={(agentId, creations) => {
               setAgentCreations(prev => ({

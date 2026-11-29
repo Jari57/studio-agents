@@ -30,6 +30,8 @@ export default function CanvasView({
   // Core project data
   selectedProject,
   setSelectedProject,
+  saveGeneratedVocal,
+  onRemoveTake,
   projects: _projects,
   setProjects,
   // Preview/detail state (from parent since used by effects outside canvas)
@@ -77,10 +79,12 @@ export default function CanvasView({
   const [canvasCarouselIndex, setCanvasCarouselIndex] = useState(0);
   const [viewMode, setViewMode] = useState('carousel'); // 'carousel' | 'grid'
   const [regeneratingAssetId, setRegeneratingAssetId] = useState(null);
+  const [pendingVocalSave, setPendingVocalSave] = useState(null);
   const regenerationInFlightRef = useRef(false);
   const canvasGenerationEpochRef = useRef(0);
   useEffect(() => {
     canvasGenerationEpochRef.current += 1;
+    setPendingVocalSave(null);
     return () => { canvasGenerationEpochRef.current += 1; };
   }, [selectedProject?.id]);
   const [editingAssetId, setEditingAssetId] = useState(null);
@@ -250,9 +254,13 @@ export default function CanvasView({
   // ── INLINE REGENERATION ──
   const handleRegenerateAsset = useCallback(async (asset) => {
     if (regenerationInFlightRef.current) return;
+    const assetType = (asset.type || '').toLowerCase();
+    if (pendingVocalSave?.project.id === selectedProject?.id && ['vocal', 'synthesis'].includes(assetType)) {
+      toast.error('Retry saving the vocal already created before generating another.');
+      return;
+    }
     regenerationInFlightRef.current = true;
     const generationEpoch = canvasGenerationEpochRef.current;
-    const assetType = (asset.type || '').toLowerCase();
     setRegeneratingAssetId(asset.id);
 
     try {
@@ -381,12 +389,15 @@ export default function CanvasView({
         const lyricsAsset = (selectedProject.assets || []).find(a => ['text', 'lyrics', 'script'].includes((a.type || '').toLowerCase()));
         const { media } = restoreProjectOutputs(selectedProject);
         const settings = { ...selectedProject.settings, ...selectedProject.songSession, ...asset.settings };
+        const shortVoiceSong = settings.shortVoiceSong === true ||
+          (settings.isPersonalVoice === true && settings.outputFormat === 'music' && Boolean(settings.personalReferenceId)
+            && !settings.preferredProvider && !settings.speakerUrl);
         const request = vocalGenerationRequest({
           ...settings, prompt: asset.content || lyricsAsset?.content || '',
           style: settings.voiceStyle || settings.style || 'rapper',
           voiceSource: settings.voiceSource,
           duration: settings.duration || selectedProject.settings?.duration || 120,
-          backingTrackUrl: media.audio || null,
+          shortVoiceSong, backingTrackUrl: shortVoiceSong ? null : media.audio || null,
           isPersonalVoice: settings.isPersonalVoice === true || settings.voiceSource === 'personal' || settings.style === 'cloned',
         });
         const ownerUid = auth.currentUser?.uid;
@@ -396,17 +407,19 @@ export default function CanvasView({
           request, headers: { ...vocalHeaders, 'Idempotency-Key': `${regenerationId}-vocal` },
         });
         if (auth.currentUser?.uid !== ownerUid || canvasGenerationEpochRef.current !== generationEpoch) return;
+        if (data.isDurable === false) throw new Error('The new vocal could not be stored. The saved project still has your original audio.');
         const versionCount = (selectedProject.assets || []).filter(a => ['vocal', 'synthesis'].includes((a.type || '').toLowerCase())).length;
         const newAsset = vocalTakeAsset(data, {
-          id: `vocal-${crypto.randomUUID()}`, content: request.prompt, settings: { ...settings, ...request },
+          id: `vocal-${crypto.randomUUID()}`, content: request.prompt, settings: { ...settings, ...request, shortVoiceSong },
           title: `${asset.title?.replace(/ \(Take \d+\)/, '') || 'Vocals'} (Take ${versionCount + 1})`,
         });
         const updated = projectWithVocalTake(selectedProject, newAsset);
-        setSelectedProject(updated);
-        setProjects(prev => Array.isArray(prev) ? prev.map(p => p?.id === updated.id ? projectWithVocalTake(p, newAsset) : p) : [updated]);
+        setPendingVocalSave({ project: updated, audioUrl: newAsset.audioUrl });
+        if (await saveGeneratedVocal(updated) !== true) throw new Error('The vocal save did not finish. Keep the canvas open to recover the take.');
+        if (auth.currentUser?.uid !== ownerUid || canvasGenerationEpochRef.current !== generationEpoch) return;
+        setPendingVocalSave(null);
         toast.dismiss('regen-vocal');
-        if (data.isDurable === false) toast.error('Vocal created but cloud storage failed. Download it before leaving.');
-        else toast.success('New vocal take added with its matching accompaniment and master.');
+        toast.success(data.instrumentalUrl && data.mixedAudioUrl ? 'New vocal, accompaniment, and master saved.' : 'New vocal take saved.');
 
       } else if (assetType === 'video') {
         // Video regeneration — use image + audio
@@ -476,7 +489,26 @@ export default function CanvasView({
       regenerationInFlightRef.current = false;
       setRegeneratingAssetId(null);
     }
-  }, [selectedProject, getHeaders, updateProjectAssets, toast, setSelectedProject, setProjects]);
+  }, [selectedProject, getHeaders, updateProjectAssets, toast, saveGeneratedVocal, pendingVocalSave]);
+
+  async function retryVocalSave() {
+    if (regenerationInFlightRef.current || !pendingVocalSave || pendingVocalSave.project.id !== selectedProject?.id) return;
+    const epoch = canvasGenerationEpochRef.current;
+    regenerationInFlightRef.current = true;
+    setRegeneratingAssetId('saving-vocal');
+    try {
+      if (await saveGeneratedVocal(pendingVocalSave.project) !== true) throw new Error('The vocal save did not finish. Try saving again.');
+      if (canvasGenerationEpochRef.current === epoch) {
+        setPendingVocalSave(null);
+        toast.success('Vocal take saved.');
+      }
+    } catch (error) {
+      if (canvasGenerationEpochRef.current === epoch) toast.error(error.message);
+    } finally {
+      regenerationInFlightRef.current = false;
+      setRegeneratingAssetId(null);
+    }
+  }
 
   // ── INLINE TEXT EDIT (save in place) ──
   const handleSaveInlineEdit = useCallback((asset) => {
@@ -669,7 +701,14 @@ export default function CanvasView({
           </button>
         )}
       </section>
-      <ProjectTakeReview key={selectedProject.id} takes={takes} onMix={() => setShowStudioSession(true)} />
+      <ProjectTakeReview key={selectedProject.id} takes={takes} onMix={() => setShowStudioSession(true)} onRemoveTake={onRemoveTake} />
+      {pendingVocalSave?.project.id === selectedProject.id && (
+        <section aria-label="Unsaved vocal" style={{ padding: '12px 16px' }}>
+          <p role="status">{regeneratingAssetId ? 'Saving your vocal take…' : 'This vocal take still needs to be saved.'}</p>
+          <audio controls preload="metadata" src={pendingVocalSave.audioUrl} aria-label="Play unsaved vocal" style={{ display: 'block', maxWidth: '100%', marginBottom: 8 }} />
+          <button className="btn-pill glass" type="button" disabled={Boolean(regeneratingAssetId)} onClick={retryVocalSave}>Retry saving vocal</button>
+        </section>
+      )}
 
       {/* Retained only for explicitly flagged legacy projects while their saved
           production-stage metadata is migrated to the musician-first journey. */}

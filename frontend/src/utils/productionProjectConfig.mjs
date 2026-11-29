@@ -46,7 +46,8 @@ function assetIdentity(asset) {
       : kind === 'video' ? asset.videoUrl || asset.url
         : kind === 'pro' || kind === 'mix' || kind === 'master' ? [asset.audioUrl, asset.videoUrl].filter(Boolean).join('|') : null;
   const content = typeof asset?.content === 'string' ? asset.content : JSON.stringify(asset?.content ?? null);
-  return JSON.stringify([kind, media || null, media ? null : content]);
+  const alternatePerformance = asset.metadata?.alternate === true ? asset.metadata.performanceId || asset.id : null;
+  return JSON.stringify([kind, media || null, media ? null : content, alternatePerformance]);
 }
 
 // A save action is not a new generation. Reuse the identity of the same output

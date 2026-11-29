@@ -89,20 +89,36 @@ test.describe('release smoke checks', () => {
 
   for (const shortVoiceSongs of [false, true]) test(shortVoiceSongs
     ? 'My Voice saves a short recording in one confirmation and selects it for a song'
-    : 'saved auditions resume, recordings stay local until preparation, and earlier takes can be auditioned', async ({ page }) => {
+    : 'saved auditions resume, recordings stay local until preparation, and earlier takes can be auditioned', async ({ page, browserName }) => {
     test.setTimeout(30000);
     const audition = { id: 'pending', name: 'Hook.mp3', status: 'needs-listening-review', url: '/fixture/audition.wav', quality: { duration: 25 } };
     const actions: string[] = [];
     let preparationAttempts = 0;
+    let uploadAttempts = 0;
+    let uploadPayload: Record<string, unknown> = {};
     let recordingOptions: Record<string, unknown> = {};
     const preparedRecording = shortVoiceSongs ? { ...audition, id: 'recorded', sourceKind: 'short-voice', status: 'ready' }
       : { ...audition, id: 'recorded' };
     const fixture = createServer((request, response) => {
       response.setHeader('Access-Control-Allow-Origin', FRONTEND_URL);
-      response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      response.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
       response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       if (request.method === 'OPTIONS') { response.writeHead(204).end(); return; }
       actions.push(`${request.method} ${request.url}`);
+      if (request.url?.endsWith('/upload-asset')) {
+        const attempt = ++uploadAttempts;
+        let body = '';
+        request.on('data', chunk => body += String(chunk));
+        request.on('end', () => {
+          uploadPayload = JSON.parse(body);
+          if (shortVoiceSongs && attempt === 1) {
+            response.writeHead(413, { 'Content-Type': 'text/html' }).end('Too large');
+          } else {
+            response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ url: '/fixture/recorded.webm', assetId: 'recording' }));
+          }
+        });
+        return;
+      }
       if (request.url?.endsWith('/prepare')) {
         let body = '';
         request.on('data', chunk => body += String(chunk));
@@ -112,9 +128,9 @@ test.describe('release smoke checks', () => {
         response.writeHead(503, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Temporary preparation failure' }));
         return;
       }
-      const result = request.url?.endsWith('/approve') ? { reference: { ...audition, status: 'ready' } }
+      const result = request.method === 'DELETE' ? { removed: true }
+        : request.url?.endsWith('/approve') ? { reference: { ...audition, status: 'ready' } }
         : request.url?.endsWith('/prepare') ? { reference: preparedRecording }
-        : request.url?.endsWith('/upload-asset') ? { url: '/fixture/recorded.webm', assetId: 'recording' }
         : { references: [audition], shortVoiceSongs };
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
     });
@@ -123,65 +139,92 @@ test.describe('release smoke checks', () => {
       const address = fixture.address();
       if (!address || typeof address === 'string') throw new Error('Fixture port unavailable');
       await page.addInitScript(url => Object.assign(window, { studioFixtureBackend: url }), `http://127.0.0.1:${address.port}`);
-      await page.clock.install();
-      await page.addInitScript(() => {
-        const capture = { stopped: 0 };
-        Object.assign(window, { studioFixtureCapture: capture });
-        Object.defineProperty(navigator, 'mediaDevices', {
-          value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => { capture.stopped++; } }] }) },
+      if (browserName === 'chromium' && shortVoiceSongs) {
+        await page.addInitScript(() => {
+          navigator.mediaDevices.getUserMedia = async () => {
+            const context = new AudioContext();
+            return context.createMediaStreamDestination().stream;
+          };
         });
-        Object.defineProperty(window, 'MediaRecorder', { value: class {
-          state = 'inactive';
-          mimeType = 'audio/webm;codecs=opus';
-          ondataavailable?: (event: { data: Blob }) => void;
-          onstop?: () => void;
-          static isTypeSupported(mime: string) { return mime === 'audio/webm;codecs=opus'; }
-          start() { this.state = 'recording'; }
-          stop() {
-            this.state = 'inactive';
-            this.ondataavailable?.({ data: new Blob(['fixture audio'], { type: this.mimeType }) });
-            this.onstop?.();
-          }
-        } });
-      });
+      }
       await page.route('**/fixture/*.wav', route => route.fulfill({ status: 404 }));
       await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
       await page.addScriptTag({ type: 'module', url: '/tests/fixtures/studio-workflow.js' });
-      await page.getByText('Song voice & references', { exact: false }).first().click();
-      await page.getByLabel('Performer style').selectOption('rapper-young');
-      await page.getByLabel('Vocal identity').selectOption('personal');
-      await page.getByLabel('Resume listening review').selectOption('pending');
-      await expect(page.getByRole('button', { name: 'Save and use sample' })).toBeDisabled();
-      await page.getByLabel(/I listened/).check();
-      await page.getByRole('button', { name: 'Save and use sample' }).click();
+      const vocals = page.getByRole('region', { name: 'Vocals', exact: true });
+      await expect(vocals.getByRole('button', { name: 'Studio performer' })).toHaveAttribute('aria-pressed', 'true');
+      await vocals.getByLabel('Performer style').selectOption('rapper-young');
+      await vocals.getByRole('button', { name: 'My voice' }).click();
+      await vocals.getByRole('button', { name: 'Review sample' }).click();
+      await expect(vocals.getByRole('button', { name: 'Save and use sample' })).toBeDisabled();
+      await vocals.getByLabel(/I listened/).check();
+      await vocals.getByRole('button', { name: 'Save and use sample' }).click();
       await expect.poll(() => actions).toEqual(['GET /api/v2/singing-references', 'POST /api/v2/singing-references/pending/approve']);
-      await expect(page.getByLabel('Approved singing reference')).toHaveValue('pending');
-      await page.getByRole('button', { name: 'Add a new sample' }).click();
-      await page.getByRole('button', { name: 'Record sample' }).click();
-      await expect(page.getByRole('timer')).toBeVisible();
-      await page.clock.fastForward(shortVoiceSongs ? 9000 : 17000);
-      await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
-      await expect(page.getByLabel('Listen to your recording')).toHaveAttribute('src', /^blob:/);
-      const save = page.getByRole('button', { name: shortVoiceSongs ? 'Use this voice' : 'Prepare sample' });
+      await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
+      await vocals.getByRole('button', { name: 'Add a new sample' }).click();
+      if (browserName === 'chromium' && shortVoiceSongs) {
+        await vocals.getByRole('button', { name: 'Record voice sample' }).click();
+        await expect(vocals.getByRole('timer')).toBeVisible();
+        await vocals.getByRole('button', { name: 'Discard new take' }).click();
+        await expect(vocals.getByRole('timer')).toHaveCount(0);
+      }
+      await vocals.getByRole('button', { name: 'Back to saved samples' }).click();
+      await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
+      expect(actions).toHaveLength(2);
+      await vocals.getByRole('button', { name: 'Add a new sample' }).click();
+      await vocals.getByText('Upload a recording instead', { exact: true }).click();
+      const samples = 16000 * (shortVoiceSongs ? 10 : 20);
+      const audio = Buffer.alloc(44 + 2 * samples);
+      audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8);
+      audio.writeUInt32LE(16, 16); audio.writeUInt16LE(1, 20); audio.writeUInt16LE(1, 22);
+      audio.writeUInt32LE(16000, 24); audio.writeUInt32LE(32000, 28); audio.writeUInt16LE(2, 32);
+      audio.writeUInt16LE(16, 34); audio.write('data', 36); audio.writeUInt32LE(samples * 2, 40);
+      for (let i = 0; i < samples; i++) audio.writeInt16LE(Math.round(4000 * Math.sin(i * Math.PI * 440 / 8000)), 44 + i * 2);
+      await vocals.getByLabel('Audio file').setInputFiles({ name: 'empty.wav', mimeType: 'audio/wav', buffer: Buffer.alloc(0) });
+      await expect(vocals.getByRole('alert')).toContainText('This file is empty');
+      await vocals.getByLabel('Audio file').setInputFiles({ name: 'recorded.wav', mimeType: 'application/octet-stream', buffer: audio });
+      await expect(vocals.getByLabel('Listen to your recording')).toHaveAttribute('src', /^blob:/);
+      const save = page.getByRole('button', { name: shortVoiceSongs ? 'Save and use sample' : 'Make playable preview' });
       await expect(save).toBeDisabled();
       expect(actions).toHaveLength(2);
-      await page.getByLabel(shortVoiceSongs ? /I listened to the clip/ : /This is my voice/).check();
+      await page.getByLabel(shortVoiceSongs ? /I listened back/ : /This is my voice/).check();
       await save.click();
+      if (shortVoiceSongs) {
+        await expect(vocals.getByRole('alert')).toContainText('Upload failed. The server rejected the file size.');
+        await expect(vocals.getByLabel('Listen to your recording')).toHaveAttribute('src', /^blob:/);
+        await save.click();
+      }
       await expect(page.getByRole('alert')).toHaveText('Temporary preparation failure');
       await save.click();
       if (shortVoiceSongs) {
-        await expect(page.getByLabel('Approved singing reference')).toHaveValue('recorded');
+        await expect(vocals.getByText('Using Hook.mp3.', { exact: true })).toBeVisible();
         await expect(page.getByLabel('Lyrics for this take')).toHaveCount(0);
         await expect.poll(() => recordingOptions).toMatchObject({ sourceKind: 'short-voice', consentConfirmed: true, listenedAndApproved: true });
       } else await expect(page.getByLabel('Listen to the prepared voice sample')).toBeVisible();
-      expect(actions.filter(action => action === 'POST /api/upload-asset')).toHaveLength(1);
+      expect(actions.filter(action => action === 'POST /api/upload-asset')).toHaveLength(shortVoiceSongs ? 2 : 1);
+      expect(uploadPayload).toMatchObject({ mimeType: 'audio/wav' });
+      expect(uploadPayload.data).toMatch(/^data:audio\/wav;base64,/);
       expect(actions.filter(action => action === 'POST /api/v2/singing-references/prepare')).toHaveLength(2);
-      expect(await page.evaluate(() => (window as Window & { studioFixtureCapture: { stopped: number } }).studioFixtureCapture.stopped)).toBe(1);
       await page.getByLabel('Take', { exact: true }).selectOption('earlier');
       await page.getByLabel('Track', { exact: true }).selectOption('vocal');
       await expect(page.getByLabel('Play vocal')).toHaveAttribute('src', '/fixture/vocal.wav');
       await page.getByLabel('Take', { exact: true }).selectOption('current');
       await expect(page.getByLabel('Play master')).toHaveAttribute('src', '/fixture/current.wav');
+      const takeReview = page.getByRole('region', { name: 'Listen to your takes' });
+      await expect(takeReview.getByRole('button', { name: 'Remove take' })).toHaveCount(0);
+      await takeReview.getByLabel('Take', { exact: true }).selectOption('earlier');
+      await takeReview.getByRole('button', { name: 'Remove take' }).click();
+      await takeReview.getByRole('button', { name: 'Confirm removal' }).click();
+      await expect(takeReview.getByLabel('Take', { exact: true })).toHaveValue('current');
+      await expect(takeReview.getByRole('option', { name: 'Earlier take 1' })).toHaveCount(0);
+      if (shortVoiceSongs) {
+        await vocals.getByText('Saved voice samples (2)', { exact: true }).click();
+        const selectedSample = vocals.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Selected', exact: true }) });
+        await selectedSample.getByRole('button', { name: /Remove .* from library/ }).click();
+        await selectedSample.getByRole('button', { name: 'Remove sample', exact: true }).click();
+        await expect(vocals.getByText('Saved voice samples (1)', { exact: true })).toBeVisible();
+        await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toHaveCount(0);
+        await expect.poll(() => actions.at(-1)).toBe('DELETE /api/v2/singing-references/recorded');
+      }
     } finally {
       fixture.close();
     }

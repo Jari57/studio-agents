@@ -8,7 +8,7 @@ import { confirmProjectSave as confirmCloudProjectSave } from '../src/utils/prod
 
 test('the actual save wrapper acknowledges its submitted master/settings snapshot, not a later unsaved edit', async () => {
   const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
-  const code = source.slice(source.indexOf('  function confirmProjectSave(save, project)'), source.indexOf('  const [selectedOutputPreset'));
+  const code = source.slice(source.indexOf('  function confirmProjectSave(save, project,'), source.indexOf('  const [selectedOutputPreset'));
   const session = songSessionState({ mixVocalVolume: 0, references: [], personalLyricsExcerpt: 'Original verse' });
   const state = { session, outputs: { lyrics: 'Verse' }, mediaUrls: { mixedAudio: 'old-master' }, mood: 'Calm', bars: 24, useBars: true };
   const currentSongSignatureRef = { current: songStateSignature(state) }, savedSongSignatureRef = { current: null };

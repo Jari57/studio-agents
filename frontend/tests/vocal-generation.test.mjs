@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { VOCAL_REQUEST_TIMEOUT_MS, vocalGenerationRequest, requestVocalGeneration, normalizeVocalResult, vocalTakeAsset, projectWithVocalTake } from '../src/utils/vocalGeneration.mjs';
+import { readFileSync } from 'node:fs';
+import { VOCAL_REQUEST_TIMEOUT_MS, vocalGenerationRequest, requestVocalGeneration, normalizeVocalResult, vocalTakeAsset, projectWithVocalTake, projectWithCurrentVocal, projectWithAlternateVocal } from '../src/utils/vocalGeneration.mjs';
 import { restoreProjectOutputs } from '../src/utils/projectRestore.mjs';
 import { initialProducerSession, producerAudioLibrary } from '../src/utils/producerSession.mjs';
+import { projectTakes } from '../src/utils/projectTakes.mjs';
+import { mergeProductionAssets } from '../src/utils/productionProjectConfig.mjs';
 
 const result = { audioUrl: 'https://example.test/vocal.mp3', instrumentalUrl: 'https://example.test/beat.mp3',
   mixedAudioUrl: 'https://example.test/master.mp3', performanceId: 'performance',
@@ -66,6 +69,28 @@ test('save and reopen keep only dry vocals and matched accompaniment in mixer la
   assert.equal(projectWithVocalTake(project, asset).assets.length, 3);
 });
 
+test('the first orchestrator save keeps a separate vocal asset, the original lyrics, and both mixer lanes', () => {
+  const lyrics = 'Original song lyric';
+  const take = vocalTakeAsset(result, { id: 'first-take', content: 'Personal excerpt',
+    settings: { isPersonalVoice: true, personalReferenceId: 'owned-sample' } });
+  const firstSave = {
+    id: 'new-project', outputs: { lyrics }, assets: [{ id: 'lyrics', type: 'lyrics', content: lyrics }],
+    mediaUrls: { vocals: result.audioUrl, audio: result.instrumentalUrl, mixedAudio: result.mixedAudioUrl },
+  };
+  const project = projectWithCurrentVocal(firstSave, take, 'fallback');
+  const reopened = JSON.parse(JSON.stringify(project));
+  assert.deepEqual(reopened.assets.map(asset => asset.type), ['vocal', 'beat', 'master', 'lyrics']);
+  assert.equal(reopened.outputs.lyrics, lyrics);
+  assert.equal(reopened.songSession.personalReferenceId, 'owned-sample');
+  assert.deepEqual(initialProducerSession(reopened).tracks.map(track => [track.role, track.url]), [
+    ['beat', result.instrumentalUrl], ['vocal', result.audioUrl],
+  ]);
+  assert.equal(projectWithCurrentVocal(project, take, 'fallback').assets.length, 4);
+  const recovered = projectWithCurrentVocal(firstSave, null, 'recovered');
+  assert.equal(recovered.assets.find(asset => asset.type === 'vocal').audioUrl, result.audioUrl);
+  assert.equal(initialProducerSession(recovered).tracks[1].url, result.audioUrl);
+});
+
 test('replacing a vocal clears its stale master and updates saved mixer lanes without deleting history', () => {
   const project = { id: 'project', assets: [{ id: 'old-master', type: 'master', audioUrl: 'https://example.test/old-master' }],
     mediaUrls: { vocals: 'https://example.test/old-vocal', audio: 'https://example.test/old-beat', mixedAudio: 'https://example.test/old-master' },
@@ -78,6 +103,53 @@ test('replacing a vocal clears its stale master and updates saved mixer lanes wi
   assert.equal(updated.sessionState.tracks[0].volume, 0.8);
   assert.equal(updated.assets.at(-1).id, 'old-master');
   assert.equal(project.sessionState.tracks[0].url, 'https://example.test/old-vocal');
+});
+
+test('an alternate song survives reopening without changing the original lyrics, mixer, or master', () => {
+  const original = projectWithVocalTake({ id: 'first-project', sessionState: { tracks: [] } },
+    vocalTakeAsset(result, { id: 'first', content: 'Original lyrics' }));
+  const alt = vocalTakeAsset({ ...result, performanceId: 'alternate', audioUrl: 'https://example.test/alt-vocal.wav',
+    instrumentalUrl: 'https://example.test/alt-beat.wav', mixedAudioUrl: 'https://example.test/alt-master.wav' },
+  { id: 'alternate', title: 'Alternate vocal take', content: original.outputs.lyrics });
+  const added = projectWithAlternateVocal(original, alt);
+  const reopened = JSON.parse(JSON.stringify(added));
+  assert.deepEqual(reopened.outputs, original.outputs);
+  assert.deepEqual(initialProducerSession(reopened).tracks, original.sessionState.tracks);
+  assert.deepEqual(projectTakes(reopened).map(take => [take.id, take.master]), [
+    ['current', result.mixedAudioUrl], ['alternate', alt.mixedAudioUrl],
+  ]);
+  assert.equal(projectWithAlternateVocal(added, alt).assets.length, 6);
+  assert.throws(() => projectWithAlternateVocal(original, { ...alt, isDurable: false }), /needs durable/);
+  const legacy = projectWithAlternateVocal({ id: 'legacy', assets: original.assets }, alt);
+  assert.equal(restoreProjectOutputs(legacy).media.vocals, result.audioUrl);
+  assert.equal(restoreProjectOutputs(legacy).media.audio, result.instrumentalUrl);
+  assert.equal(restoreProjectOutputs(legacy).media.mixedAudio, result.mixedAudioUrl);
+  assert.equal(projectTakes(legacy).find(take => take.id === 'alternate').vocal, alt.audioUrl);
+  const sharedBeat = projectWithAlternateVocal(original, { ...alt, instrumentalUrl: result.instrumentalUrl });
+  const merged = mergeProductionAssets(original.assets, sharedBeat.assets);
+  assert.equal(merged.filter(asset => asset.type === 'beat' && asset.audioUrl === result.instrumentalUrl).length, 2);
+  assert.equal(restoreProjectOutputs({ assets: merged }).media.audio, result.instrumentalUrl);
+});
+
+test('Canvas vocal generation waits for cloud confirmation and retry only saves the completed take', async () => {
+  const source = readFileSync(new URL('../src/components/studio/CanvasView.jsx', import.meta.url), 'utf8');
+  const normal = source.slice(source.indexOf('const updated = projectWithVocalTake'), source.indexOf("} else if (assetType === 'video')"));
+  assert.ok(normal.indexOf('setPendingVocalSave({') < normal.indexOf('await saveGeneratedVocal(updated)'));
+  assert.ok(normal.indexOf('await saveGeneratedVocal(updated)') < normal.indexOf('toast.success('));
+  const retry = source.slice(source.indexOf('  async function retryVocalSave()'), source.indexOf('// ── INLINE TEXT EDIT'));
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const run = new AsyncFunction('regenerationInFlightRef', 'pendingVocalSave', 'selectedProject', 'canvasGenerationEpochRef',
+    'setRegeneratingAssetId', 'saveGeneratedVocal', 'setPendingVocalSave', 'toast', retry + '\nreturn retryVocalSave()');
+  const project = { id: 'project' };
+  for (const sameProject of [true, false]) {
+    let calls = 0;
+    let cleared = false;
+    await run({ current: false }, { project }, { id: sameProject ? 'project' : 'another' }, { current: 1 },
+      () => {}, async payload => { assert.equal(payload, project); calls++; return true; },
+      value => { cleared = value === null; }, { success() {}, error: assert.fail });
+    assert.equal(calls, sameProject ? 1 : 0);
+    assert.equal(cleared, sameProject);
+  }
 });
 
 test('legacy mixed previews recover the dry stem in playback and mixer libraries', () => {

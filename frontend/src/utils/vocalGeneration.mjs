@@ -98,6 +98,37 @@ export function vocalTakeAsset(data, { id, title = 'Vocal performance', content 
     createdAt, isDurable: result.isDurable !== false };
 }
 
+export function projectWithCurrentVocal(project, generatedTake, id, previousMedia) {
+  const { audio, vocals, lyricsVocal, mixedAudio } = project.mediaUrls || {};
+  const vocalUrl = vocals || lyricsVocal;
+  if (!playable(vocalUrl)) return project;
+  const take = generatedTake?.audioUrl === vocalUrl ? generatedTake : null;
+  const asset = take || vocalTakeAsset({ audioUrl: vocalUrl }, {
+    id, content: project.outputs?.vocals || project.outputs?.lyrics || '',
+  });
+  const updated = projectWithVocalTake({
+    ...project, mediaUrls: { ...project.mediaUrls, vocals: previousMedia?.vocals,
+      lyricsVocal: previousMedia?.lyricsVocal, audio: previousMedia?.audio || audio },
+  }, {
+    ...asset,
+    instrumentalUrl: take?.instrumentalUrl === audio ? audio : null,
+    mixedAudioUrl: mixedAudio || null,
+    songStoragePath: take?.mixedAudioUrl === mixedAudio ? take?.songStoragePath : null,
+  });
+  return { ...updated, mediaUrls: { ...updated.mediaUrls, audio } };
+}
+
+export function projectWithAlternateVocal(project, take) {
+  if (!take?.audioUrl || !take.instrumentalUrl || !take.mixedAudioUrl || take.isDurable === false) {
+    throw new Error('The alternate needs durable vocals, matching accompaniment, and a master.');
+  }
+  const { assets } = projectWithVocalTake({}, take);
+  const priorIds = new Set((project.assets || []).map(asset => asset?.id));
+  const alternates = assets.filter(asset => !priorIds.has(asset.id))
+    .map(asset => ({ ...asset, metadata: { ...asset.metadata, alternate: true } }));
+  return { ...project, assets: [...(project.assets || []), ...alternates] };
+}
+
 export function projectWithVocalTake(project, asset) {
   const vocal = { ...asset, audioUrl: asset.vocalUrl || asset.audioUrl,
     metadata: { ...asset.metadata, role: 'vocal' } };

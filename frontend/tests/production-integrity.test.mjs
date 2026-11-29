@@ -37,6 +37,16 @@ test('pending, running, and failed steps cannot be certified completed', () => {
   assert.deepEqual(unfinishedProductionSteps([{ status: 'done' }]), []);
 });
 
+test('new vocal production awaits first project save and retries attachment without paying for another take', () => {
+  const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
+  const pipeline = source.slice(source.indexOf('const handleGenerate ='), source.indexOf('const handleGenerateVocals ='));
+  assert.match(pipeline, /requestedScope\.finalMix && lyricsForVocals && !pipelineBeatReady/);
+  assert.match(pipeline, /await handleCreateProjectRef\.current\?\.\(\{ automatic: true, agentSelection:/);
+  assert.ok(pipeline.indexOf('await handleCreateProjectRef.current?.({ automatic: true') < pipeline.indexOf('const failedSteps ='));
+  const retry = source.slice(source.indexOf("} else if (step.id === 'vocals')"), source.indexOf("} else if (step.id === 'image')"));
+  assert.match(retry, /mediaUrlsRef\.current\.vocals[\s\S]+await handleCreateProject\(\{ automatic: true \}\)[\s\S]+else if[\s\S]+await handleGenerateVocals/);
+});
+
 test('current take wins, untouched prior media is preserved, inputs are not mutated', () => {
   const prior = { image: 'take-A', audio: 'beat-A' };
   assert.deepEqual(mergeCurrentMedia(prior, { image: 'take-B', audio: null, video: '' }), { image: 'take-B', audio: 'beat-A' });

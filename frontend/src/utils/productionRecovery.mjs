@@ -1,7 +1,7 @@
 // Account authorization belongs to the API. Within that account, a job may
-// restore only into the exact project it was created for. Unassigned legacy
-// jobs are never allowed to replace a named project's brief or media.
+// restore only into its linked project or the project created using that job's ID.
 export function productionJobMatchesProject(job, projectId) {
   if (!job || typeof job !== 'object') return false;
-  return (job.projectId || null) === (projectId || null);
+  if (job.projectId) return job.projectId === projectId;
+  return !projectId || job.id === projectId;
 }

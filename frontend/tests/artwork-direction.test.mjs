@@ -12,7 +12,7 @@ test('actual image recovery branch saves an existing take and preserves a failed
   const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
   const statement = source.match(/retrySucceeded = mediaUrlsRef.current.image[\s\S]*?: await handleGenerateImage\(outputs.visual\);/)?.[0];
   assert.ok(statement, 'image recovery branch must exist');
-  assert.match(source, /const handleCreateProject = async \(\) =>/);
+  assert.match(source, /const handleCreateProject = async \(\{ automatic = false/);
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
   const recover = new AsyncFunction('mediaUrlsRef', 'outputs', 'handleCreateProject', 'handleGenerateImage', `let retrySucceeded; ${statement} return retrySucceeded;`);
   for (const saveResult of [true, false]) {

@@ -1,5 +1,8 @@
 const { execFile } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const { mkdtemp, writeFile, unlink, rmdir } = require('node:fs/promises');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
 const ffmpeg = require('ffmpeg-static');
 const MAX_SOURCE_BYTES = 15 * 1024 * 1024;
 
@@ -69,15 +72,33 @@ async function prepareReferenceAudio(bytes, { startSeconds = 0, durationSeconds 
     duration < (shortVoice ? 6 : 16) || duration > (shortVoice ? 12 : 45)) {
     throw referenceError(shortVoice ? 'Choose a voice sample between 6 and 12 seconds' : 'Choose a 16–45 second excerpt with a valid start time');
   }
-  const args = ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'pipe', '-i', 'pipe:0', '-ss', String(start), '-t', String(duration), '-vn', '-ac', '1', '-ar', '44100', '-f', 's16le', 'pipe:1'];
-  const pcm = await new Promise((resolve, reject) => {
-    const child = execFile(ffmpeg, args, { encoding: 'buffer', timeout: 60000, maxBuffer: 6 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
-      if (error) reject(referenceError('Audio could not be decoded. Try an MP3 or WAV with a clear vocal excerpt'));
-      else resolve(stdout);
+  const isMp4 = bytes.toString('ascii', 4, 8) === 'ftyp';
+  const dir = isMp4 ? await mkdtemp(join(tmpdir(), 'studio-voice-decode-')) : null;
+  const input = dir ? join(dir, 'capture.m4a') : 'pipe:0';
+  let pcm;
+  try {
+    if (dir) await writeFile(input, bytes, { flag: 'wx' });
+    // M4A data can precede its index and needs a seekable input. Keep the file
+    // protocol scoped to MOV/MP4 and disable external references in that demuxer.
+    const source = dir
+      ? ['-protocol_whitelist', 'file', '-f', 'mov', '-enable_drefs', '0', '-use_absolute_path', '0']
+      : ['-protocol_whitelist', 'pipe'];
+    const args = ['-hide_banner', '-nostdin', '-loglevel', 'error', ...source, '-i', input,
+      '-ss', String(start), '-t', String(duration), '-vn', '-ac', '1', '-ar', '44100', '-f', 's16le', 'pipe:1'];
+    pcm = await new Promise((resolve, reject) => {
+      const child = execFile(ffmpeg, args, { encoding: 'buffer', timeout: 60000, maxBuffer: 6 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
+        if (error || !stdout.length) reject(referenceError('Audio could not be decoded. Try an MP3 or WAV with a clear vocal excerpt'));
+        else resolve(stdout);
+      });
+      child.stdin.on('error', () => {});
+      child.stdin.end(dir ? undefined : bytes);
     });
-    child.stdin.on('error', () => {});
-    child.stdin.end(bytes);
-  });
+  } finally {
+    if (dir) {
+      await unlink(input).catch(() => {});
+      await rmdir(dir).catch(() => {});
+    }
+  }
   const quality = pcmQuality(pcm, { shortVoice });
   const header = Buffer.alloc(44);
   header.write('RIFF', 0); header.writeUInt32LE(pcm.length + 36, 4); header.write('WAVEfmt ', 8);

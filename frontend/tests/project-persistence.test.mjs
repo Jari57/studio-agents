@@ -111,9 +111,9 @@ test('acknowledgement-only updates do not trigger autosync loops; real edits and
 test('orchestrator adapters return durable promises; cloud saver never bypasses conflict locks or prunes media', () => {
   const source = readFileSync(new URL('../src/components/StudioView.jsx', import.meta.url), 'utf8');
   const saver = source.slice(source.indexOf('async function saveProjectToCloud'), source.indexOf('// Shared generated-project adapter'));
-  const adapters = source.slice(source.indexOf('            onSaveToProject={project =>'), source.indexOf('            onUpdateCreations='));
-  assert.match(adapters, /onSaveToProject=\{project => saveOrchestratorProject/);
-  assert.match(adapters, /onCreateProject=\{project => saveOrchestratorProject/);
+  const adapters = source.slice(source.indexOf('            onSaveToProject={(project, options) =>'), source.indexOf('            onUpdateCreations='));
+  assert.match(adapters, /onSaveToProject=\{\(project, options\) => saveOrchestratorProject/);
+  assert.match(adapters, /onCreateProject=\{\(project, options\) => saveOrchestratorProject/);
   assert.doesNotMatch(adapters, /setTimeout|toast\.success|setProjects/);
   assert.doesNotMatch(saver, /pruneLargeProjectData|retryResponse|retryResult/);
   assert.match(saver, /response\.status === 409[\s\S]*?throw new Error/);
