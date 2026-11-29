@@ -22,6 +22,7 @@ import StudioOutputActions from './StudioOutputActions';
 import './StudioOrchestratorTheme.css';
 import { productionJobMatchesProject } from '../utils/productionRecovery.mjs';
 import { quickProductionPlan, quickBriefPreferences, songLyricStructure, generatedVocalExcerpt, musicalStageLabel, songDirectionBrief, recoveryOfferVisible, quickSongJourney } from '../utils/quickSongFlow.mjs';
+import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics } from '../utils/songwriting.mjs';
 import { LATIN_SONG_GENRES, LATIN_GENRE_PRESETS, detectLatinGenre } from '../utils/latinGenres.mjs';
 import { collectProjectExport, downloadVerifiedMedia } from '../utils/projectExport.mjs';
 import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, replacedSongSource } from '../utils/songSession.mjs';
@@ -3588,6 +3589,7 @@ export default function StudioOrchestratorV2({
     // Declare outside try so finally block can close it
     let eventSource = null;
     let textProviderBlocked = false;
+    let invalidLyrics = false;
 
     // Build pipeline steps based on active slots
     const steps = resumeJob?.steps?.length
@@ -3705,6 +3707,7 @@ export default function StudioOrchestratorV2({
         updatePipelineStep(stepId, 'active');
         
         const isCreatorMode = creatorMode === 'creator';
+        const writingSongLyrics = slot === 'lyrics' && !isCreatorMode;
         
         const systemPrompt = isCreatorMode
           ? `You are ${agent.name}, an elite ${agent.category} specialist for content creators, influencers, and digital marketers.
@@ -3740,20 +3743,6 @@ Include: camera angles, text overlays, transition types, music cues, and engagem
         Your mission: create content for a ${style} track about "${songIdea}" in ${language} that is indistinguishable from a major-label release.
         Output Format: ${outputFormat || 'music'} — tailor all output to match ${outputFormat} broadcast/distribution standards.
         ${contextLyrics ? `LYRICS CONTEXT — use these to match the emotional arc, tempo, and vibe:\n"${String(contextLyrics).substring(0, 1500)}"` : ''}
-        ${slot === 'lyrics' ? `LYRICS AGENT INSTRUCTIONS:
-Write ONLY the lyrics with clear section labels: [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Bridge], [Outro].
-SONG STRUCTURE: ${songLyricStructure(duration, songStructure)}
-${outputFormat === 'music' && voiceSource === 'personal' && includeVocals && !shortVoiceSong
-  ? 'Write one complete short verse and hook in 400 characters or fewer, including section labels. This is the limit for this voice mode.' : ''}
-LANGUAGE: ${language} — ALL lyrics MUST be written entirely in ${language}. Every word, every line.${language !== 'English' ? ` Do NOT write in English. The song is in ${language}.` : ''}
-REQUIREMENTS:
-- START your response with [Verse 1] or [Intro] — no preamble, no title, no description
-- The CHORUS/HOOK must be catchy enough to get stuck in someone's head after one listen
-- Use multi-syllable rhyme schemes (AABB or ABAB), internal rhymes, and wordplay
-- Every line must have rhythmic cadence that locks to the beat's groove
-- Use vivid metaphors, emotional specificity, and cultural references — zero generic filler
-- Match the flow and delivery style of current chart-topping ${style} artists
-- FORBIDDEN: Do NOT write any intro text, title lines, genre labels, commentary, descriptions, or explanations. Output ONLY singable/rappable lyrics with [Section] labels.` : ''}
         ${slot === 'audio' ? `BEAT DNA AGENT INSTRUCTIONS:
       Describe a cohesive, release-focused beat concept (${useBars ? bars + ' bars' : duration + ' seconds'}, BPM: ${projectBpm}).
 REQUIREMENTS:
@@ -3781,8 +3770,13 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             body: JSON.stringify(slot === 'visual' ? artworkDirectionRequest(songIdea, {
               language, model: modelId, referenceUrl: visualDnaUrl, context: contextLyrics
             }) : {
-              prompt: `Create ${slotConfig.title.toLowerCase()} content for: "${songIdea}"`,
-              systemInstruction: systemPrompt,
+              prompt: writingSongLyrics ? songIdea : `Create ${slotConfig.title.toLowerCase()} content for: "${songIdea}"`,
+              systemInstruction: writingSongLyrics ? lyricWritingInstruction({
+                genre: style, language, bpm: projectBpm,
+                arrangement: voiceSource === 'personal' && includeVocals && !shortVoiceSong
+                  ? 'Write one complete short verse and hook using at most 400 characters, including section labels.'
+                  : songLyricStructure(duration, songStructure),
+              }) : systemPrompt,
               model: modelId,
               duration: duration,
               language: language,
@@ -3797,6 +3791,15 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           
           if (response.ok) {
             const data = await response.json();
+            if (writingSongLyrics) {
+              const lyrics = readGeneratedLyrics(data.output);
+              if (!lyrics) {
+                invalidLyrics = true;
+                updatePipelineStep('lyrics', 'error', LYRIC_FORMAT_ERROR);
+                return null;
+              }
+              data.output = lyrics;
+            }
             setOutputs(prev => {
               const NEW_OUTPUTS = { ...prev, [slot]: data.output };
               outputsRef.current = NEW_OUTPUTS;
@@ -3919,6 +3922,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       }
       
       if (textProviderBlocked) await pauseForTextProvider();
+      if (invalidLyrics) throw new Error(LYRIC_FORMAT_ERROR);
 
       // Skip slots that already have generated output + media (only for incremental runs, not fresh)
       const hasMedia = (slot) => {

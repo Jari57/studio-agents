@@ -21,8 +21,19 @@ test('musical generation returns a matched vocal, instrumental, and master with 
   assert.match(calls[0].input.prompt, /92 BPM/);
   assert.match(calls[0].input.prompt, /lead vocal the primary focus/);
   assert.match(calls[0].input.prompt, /supportive harmonies that never mask the lead/);
+  assert.match(calls[0].input.prompt, /defined melody/);
   assert.equal(calls[1].input.audio, 'https://example.test/song.mp3');
   assert.equal(calls[1].input.stem, 'vocals');
+});
+test('personal rap guides keep an on-beat pocket and a dry solo lead for conversion', async () => {
+  const inputs = [];
+  await generateMusicalVocal({ ...brief, genre: 'Brooklyn Drill', style: 'cloned', soloLead: true }, async (model, input) => {
+    inputs.push(input);
+    return model === SONG_MODEL ? 'https://example.test/song.mp3' : { vocals: 'https://example.test/vocals.mp3', other: 'https://example.test/beat.mp3' };
+  });
+  assert.match(inputs[0].prompt, /rhythmic pocket/);
+  assert.match(inputs[0].prompt, /dry, close-mic tone/);
+  assert.doesNotMatch(inputs[0].prompt, /Reserve doubles/);
 });
 test('missing vocal stem cannot fall back to accompaniment or full song', async () => {
   await assert.rejects(generateMusicalVocal(brief, async model => model === SONG_MODEL

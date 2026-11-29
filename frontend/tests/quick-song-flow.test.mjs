@@ -65,7 +65,7 @@ test('short songs do not receive the old forced three-minute lyric layout', () =
   assert.match(songLyricStructure(60), /60 seconds.*one short verse.*78 words/s);
   assert.match(songLyricStructure(150), /150 seconds.*225 words/s);
   const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
-  assert.match(source, /SONG STRUCTURE: \$\{songLyricStructure\(duration, songStructure\)\}/);
+  assert.match(source, /systemInstruction: writingSongLyrics \? lyricWritingInstruction\([\s\S]*?: songLyricStructure\(duration, songStructure\)/);
 });
 
 test('actual quick-start applies the brief before invoking the latest production callback', () => {

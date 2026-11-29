@@ -1,6 +1,7 @@
 ﻿/* eslint-disable no-use-before-define */
 /* eslint-disable react-hooks/exhaustive-deps */
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, Suspense } from 'react';
+import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics } from '../utils/songwriting.mjs';
 import { 
   Sparkles, Zap, Music, PlayCircle, Target, Users as UsersIcon, Rocket, Shield, Globe as GlobeIcon, Folder, FolderOpen, FolderPlus, Book, Cloud, Search, Download, Share2, CircleHelp, MessageSquare, Play, Pause, Volume2, VolumeX, Maximize2, Minimize2, Home, ArrowLeft, Mic, Save, Lock as LockIcon, CheckCircle, Check, Settings, Languages, CreditCard, Database as DatabaseIcon, Twitter, Instagram, RefreshCw, Sun, Moon, Trash2, Eye, Plus, Landmark, ArrowRight, ChevronLeft, ChevronRight, ChevronUp, X, Bell, Menu, LogOut, User, Crown, LayoutGrid, TrendingUp, Disc, Video as VideoIcon, FileAudio as FileMusic, Activity, Film, FileText, Hash, Image as ImageIcon, Undo, Redo, Mail, Clock, Cpu, Edit3, Upload, List as ListIcon, Calendar, Award, CloudOff, Loader2, Copy, Layers, Link2
 } from 'lucide-react';
@@ -4787,9 +4788,11 @@ ABSOLUTE RULES (violating any = failure):
             headers,
             body: JSON.stringify({
               ...brainBody,
-              prompt: speechBrainPrompt,
+              prompt: agentId === 'ghost' ? promptValue : speechBrainPrompt,
               isBrainPhase: isMediaAgent, // Skip credit charge for prompt expansion
-              systemInstruction: speechBrainInstruction
+              systemInstruction: agentId === 'ghost' ? lyricWritingInstruction({
+                genre: detectedGenre, language: voiceSettings.language || 'English', bpm: voiceSettings.bpm, context: contextLyrics,
+              }) : speechBrainInstruction
             })
           });
         } catch (_err) {
@@ -4801,6 +4804,11 @@ ABSOLUTE RULES (violating any = failure):
         }
 
         brainData = await brainResponse.json();
+        if (agentId === 'ghost') {
+          const lyrics = readGeneratedLyrics(brainData.output);
+          if (!lyrics) throw new Error(LYRIC_FORMAT_ERROR);
+          brainData.output = lyrics;
+        }
         expandedPrompt = brainData.output || '';
         devLog(`[Studio] Brain output for execution:`, expandedPrompt.substring(0, 50) + '...');
       }

@@ -71,10 +71,18 @@ async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, 
   }
   const tempo = Number(bpm);
   const latinProfile = latinGenreProfile(genre);
-  const direction = [genre, soloLead ? 'One clear solo lead. Keep the guide vocal free of overlapping singers, vocal doubles, and sung harmonies.' : style, rapStyle, mood, songStructure,
+  const rapDelivery = latinProfile
+    ? /^(?:dembow|dembo)$/i.test(genre.trim())
+    : /\b(?:rap|hip[- ]?hop|trap|drill|boom[- ]?bap|phonk)\b/i.test(genre || '') || /^rapper/i.test(style || '');
+  const delivery = rapDelivery
+    ? 'Perform verses in a clear rhythmic pocket with intentional rests and accents against the drums. Give the hook a repeatable pitched or rhythmic motif. Keep consonants clear and avoid a spoken recital.'
+    : 'Sing a defined melody with intentional breaths and clear vowels. Keep verses intimate, then lift the hook with a repeatable melody and sustained notes at phrase endings.';
+  const direction = [genre, soloLead ? 'One clear solo lead. Keep the guide vocal free of overlapping singers, vocal doubles, and sung harmonies.' : style, rapDelivery ? rapStyle : '', mood, songStructure,
     `Language: ${language || 'English'}`,
     Number.isFinite(tempo) && tempo >= 40 && tempo <= 240 ? `${tempo} BPM` : '',
     `Create one complete, coherent song performance. Make the lead vocal the primary focus: clearly intelligible, present, melodic, rhythmically locked to the instrumental, and emotionally performed. ${soloLead ? '' : 'Use supportive harmonies that never mask the lead. '}Keep the instrumental beneath the vocal with space in the midrange. Original vocalist, melodic or rhythmic delivery appropriate to the genre, and an arrangement written around the supplied lyrics. Perform the supplied lyrics; no spoken introduction. Target approximately ${duration || 120} seconds.`,
+    delivery,
+    soloLead ? 'Keep the lead centered with a dry, close-mic tone. Avoid strong tuning, effects, or long reverb tails that will smear the conversion.' : 'Keep the lead centered and forward. Reserve doubles or harmonies for hook accents and leave gaps for the lead phrasing. Avoid heavy tuning, washed-out reverb and ad-libs over the lyric.',
     latinProfile ? `${latinProfile.instrumental}${soloLead ? '' : `. Vocal arrangement: ${latinProfile.vocal}`}` : '',
     typeof musicalDirection === 'string' ? musicalDirection.trim() : '',
   ].filter(Boolean).join('. ').slice(0, 2000);
