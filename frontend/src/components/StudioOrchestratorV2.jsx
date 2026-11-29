@@ -35,6 +35,7 @@ import { BEAT_GENERATION_ENDPOINT, beatGenerationRequest } from '../utils/beatGe
 import { fetchBackendFeatures } from '../utils/backendFeatures.mjs';
 import { personalVoiceReadiness, singingVoiceReadiness, personalVoiceCloneLabel, resolvePersonalVoiceSelection } from '../utils/personalVoiceReadiness.mjs';
 import SongReferencesPanel from './SongReferencesPanel';
+import VocalTakePlayer from './VocalTakePlayer';
 import { deliveryReadiness, songAudioIssue } from '../utils/deliveryReadiness.mjs';
 import { useSongAudioMetadata } from '../utils/useSongAudioMetadata';
 import { restoreProjectOutputs } from '../utils/projectRestore.mjs';
@@ -3094,7 +3095,7 @@ export default function StudioOrchestratorV2({
     }
 
     if (speakingSlot === slot) {
-      window.speechSynthesis.cancel();
+      window.speechSynthesis?.cancel();
       if (vocalAudioRef.current) {
         vocalAudioRef.current.pause();
         vocalAudioRef.current.currentTime = 0;
@@ -3104,16 +3105,16 @@ export default function StudioOrchestratorV2({
     }
     
     // Check if we have AI vocals generated for this slot
-    if (slot === 'lyrics' && mediaUrls.vocals) {
+    if ((slot === 'lyrics' || slot === 'vocals') && songVocalUrl) {
       try {
         if (vocalAudioRef.current) {
           vocalAudioRef.current.pause();
         }
-        window.speechSynthesis.cancel();
+        window.speechSynthesis?.cancel();
         
         // Safe creation of Audio element
         const vocalAudio = document.createElement('audio');
-        vocalAudio.src = formatAudioSrc(mediaUrls.vocals);
+        vocalAudio.src = vocalPlaybackSrc;
         vocalAudioRef.current = vocalAudio;
         vocalAudio.play().catch(err => {
           console.error("Audio playback failed:", err);
@@ -6693,7 +6694,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
   handleCreateProjectRef.current = handleCreateProject;
 
   const songVocalUrl = mediaUrls.vocals || mediaUrls.lyricsVocal;
-  const vocalMetadata = useSongAudioMetadata(isOpen ? songVocalUrl : null);
+  const vocalPlaybackSrc = useMemo(() => formatAudioSrc(songVocalUrl), [songVocalUrl]);
+  const vocalMetadata = useSongAudioMetadata(isOpen ? vocalPlaybackSrc : null);
   const masterMetadata = useSongAudioMetadata(isOpen ? mediaUrls.mixedAudio : null);
   const audioReview = {
     vocalIssue: songVocalUrl ? songAudioIssue(vocalMetadata, { minDuration: outputFormat === 'music' ? 3 : 0 }) : '',
@@ -6984,6 +6986,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             voiceSource={voiceSource} onVoiceSourceChange={source => { setVoiceSource(source); setVoiceStyle(source === 'personal' ? 'cloned' : 'singer'); }}
             voiceStyle={voiceStyle} onVoiceStyleChange={setVoiceStyle}
             voiceAction={quickMode ? undefined : voiceAction}
+            generatedVocalSrc={quickMode ? vocalPlaybackSrc : null}
             personalReferenceId={personalReferenceId} onPersonalReferenceChange={reference => { setPersonalReferenceId(reference?.id || null); setVoiceSampleUrl(reference?.url || null); }}
             alternateSong={songVocalUrl && outputs.lyrics ? {
               busy: isGenerating || generatingMedia.vocals || isSavingProject,
@@ -8009,7 +8012,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 }}>
                   <Music size={12} /> Vocal Audio
                 </div>
-                {mediaUrls.lyricsVocal ? (
+                {vocalPlaybackSrc ? (
                   <div style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -8022,15 +8025,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                       padding: '14px',
                       border: "1px solid var(--studio-border, #d8d5c9)"
                     }}>
-                      <audio 
-                        src={formatAudioSrc(mediaUrls.lyricsVocal)}
-                        controls
-                        style={{ 
-                          width: '100%',
-                          height: '40px',
-                          borderRadius: '8px'
-                        }}
-                      />
+                      <VocalTakePlayer key={vocalPlaybackSrc} src={vocalPlaybackSrc} label="Play generated vocal" />
                     </div>
                     <button
                       onClick={() => setShowVocalFullscreen(true)}
@@ -9871,7 +9866,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       )}
 
       {/* Vocal Fullscreen Modal (React-managed, replaces innerHTML injection) */}
-      {showVocalFullscreen && mediaUrls.lyricsVocal && (
+      {showVocalFullscreen && vocalPlaybackSrc && (
         <div 
           role="dialog"
           aria-modal="true"
@@ -9898,12 +9893,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 <X size={20} />
               </button>
             </div>
-            <audio 
-              src={formatAudioSrc(mediaUrls.lyricsVocal)}
-              controls
-              autoPlay
-              style={{ width: '100%', height: '50px', borderRadius: '10px' }}
-            />
+            <VocalTakePlayer key={vocalPlaybackSrc} src={vocalPlaybackSrc} label="Play generated vocal in full screen" autoPlay />
             <div style={{ marginTop: '16px', fontSize: '0.85rem', color: "var(--studio-muted, #646c64)" }}>
               Voice Style: <strong>{voiceStyle}</strong>
             </div>

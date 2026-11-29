@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic } from 'lucide-react';
 import VoiceSampleRecorder from './VoiceSampleRecorder';
+import VocalTakePlayer from './VocalTakePlayer';
 
 const uploadFormats = {
   mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4',
@@ -74,7 +75,7 @@ function ReferencePlayer({ reference, label, loadAudio, onPlay }) {
 
 export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid, accountId, references, onReferencesChange,
   voiceSource, onVoiceSourceChange, voiceStyle, onVoiceStyleChange, personalReferenceId, onPersonalReferenceChange, onLibraryChange,
-  lyricsExcerpt, onLyricsExcerptChange, genres = [], projectGenre, alternateSong, voiceAction, onOpenAdvancedVocals }) {
+  lyricsExcerpt, onLyricsExcerptChange, genres = [], projectGenre, generatedVocalSrc, alternateSong, voiceAction, onOpenAdvancedVocals }) {
   const [library, setLibrary] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [libraryStatus, setLibraryStatus] = useState('loading');
@@ -391,6 +392,8 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
         {readyToCreate && <div className="voice-ready">
           <h3 ref={readyHeading} tabIndex={-1}>{savedVoiceUnavailable ? 'Voice sample saved' : 'Voice ready for this song'}</h3>
           <p>Using {selectedReference.name || 'your saved voice sample'}.</p>
+          <ReferencePlayer key={selectedReference.id} reference={selectedReference} loadAudio={loadReferenceAudio}
+            onPlay={audioPlayed} label="Play selected voice sample" />
           {savedVoiceUnavailable && <p>Song generation from this sample is temporarily unavailable. You can still play it below.</p>}
         </div>}
         {needsExcerpt && <label>Lyrics for this take<textarea value={lyricsExcerpt} onChange={e => onLyricsExcerptChange(e.target.value)} rows={3}
@@ -413,7 +416,8 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
               <h4>{label} <small>{samples.length}</small></h4>
               <ul>{samples.map(item => <li key={item.id} className="voice-library-take">
                 <div><strong>{item.name || 'Voice sample'}</strong><p>{referenceDetails(item)}</p></div>
-                <ReferencePlayer reference={item} loadAudio={loadReferenceAudio} onPlay={audioPlayed} label={'Play ' + (item.name || 'voice sample')} />
+                {(!readyToCreate || item.id !== selectedReference.id) &&
+                  <ReferencePlayer reference={item} loadAudio={loadReferenceAudio} onPlay={audioPlayed} label={'Play ' + (item.name || 'voice sample')} />}
                 <div className="voice-library-actions">
                 {item.status === 'ready' && <button type="button" disabled={locked || item.id === personalReferenceId} onClick={() => {
                   onPersonalReferenceChange(item); setNotice('');
@@ -507,6 +511,10 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
       </section>}
       {activeVoiceAction && voiceSource === 'studio' && <button type="button" className="voice-primary"
         disabled={locked || voiceAction.busy || voiceAction.unavailable} onClick={voiceAction.run}>{voiceAction.label}</button>}
+      {generatedVocalSrc && <section className="song-reference-audition" aria-label="Generated vocal take">
+        <strong>Generated vocal take</strong>
+        <VocalTakePlayer key={generatedVocalSrc} src={generatedVocalSrc} label="Play generated vocal" onPlay={audioPlayed} />
+      </section>}
       {alternateSong && (voiceSource === 'studio' || readyToCreate || alternateSong.unsavedTake) && <section className="song-reference-audition" aria-label="Alternate song vocals">
         <strong>Try a different vocal</strong>
         <p>Use the voice selected above with the same lyrics. The new take comes with matching accompaniment, and your current song stays active.</p>

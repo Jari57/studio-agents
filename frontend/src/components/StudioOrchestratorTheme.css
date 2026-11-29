@@ -142,6 +142,7 @@
 .voice-sample-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 10px; }
 .voice-genre-field { display: grid; gap: 6px; min-width: 0; font-size: .85rem; }
 .voice-ready { padding: 12px 14px; border-inline-start: 3px solid var(--studio-sage, #566954); background: var(--studio-surface-alt); border-radius: 0 8px 8px 0; }
+.voice-ready audio { display: block; width: min(100%, 420px); margin-block-start: 8px; }
 .song-references-content .voice-text-action { justify-self: start; border-color: transparent; background: transparent; text-decoration: underline; text-underline-offset: 3px; padding-inline: 4px; }
 .voice-library > summary { padding: 7px 0; }
 .voice-removal-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }

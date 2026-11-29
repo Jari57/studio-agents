@@ -17,6 +17,7 @@ function WorkflowFixture() {
       currentUid: () => 'fixture', accountId: 'fixture', references: [], onReferencesChange() {},
       voiceSource: voice, onVoiceSourceChange: setVoice, voiceStyle: style, onVoiceStyleChange: setStyle,
       personalReferenceId: reference?.id, onPersonalReferenceChange: setReference,
+      generatedVocalSrc: '/fixture/generated.wav',
       onLibraryChange() {}, lyricsExcerpt: '', onLyricsExcerptChange() {},
     }),
     React.createElement(ProjectTakeReview, {

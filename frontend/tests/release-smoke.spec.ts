@@ -97,6 +97,7 @@ test.describe('release smoke checks', () => {
     let uploadAttempts = 0;
     let uploadPayload: Record<string, unknown> = {};
     let recordingOptions: Record<string, unknown> = {};
+    let playbackWav: Buffer | undefined;
     const preparedRecording = shortVoiceSongs ? { ...audition, id: 'recorded', sourceKind: 'short-voice', status: 'ready' }
       : { ...audition, id: 'recorded' };
     const fixture = createServer((request, response) => {
@@ -105,6 +106,10 @@ test.describe('release smoke checks', () => {
       response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       if (request.method === 'OPTIONS') { response.writeHead(204).end(); return; }
       actions.push(`${request.method} ${request.url}`);
+      if (request.url?.endsWith('/audio') && playbackWav) {
+        response.writeHead(200, { 'Content-Type': 'audio/wav' }).end(playbackWav);
+        return;
+      }
       if (request.url?.endsWith('/upload-asset')) {
         const attempt = ++uploadAttempts;
         let body = '';
@@ -148,6 +153,9 @@ test.describe('release smoke checks', () => {
         });
       }
       await page.route('**/fixture/*.wav', route => route.fulfill({ status: 404 }));
+      await page.route('**/fixture/generated.wav', route => playbackWav
+        ? route.fulfill({ contentType: 'audio/wav', body: playbackWav })
+        : route.fulfill({ status: 404 }));
       await page.goto(FRONTEND_URL, { waitUntil: 'domcontentloaded' });
       await page.addScriptTag({ type: 'module', url: '/tests/fixtures/studio-workflow.js' });
       const vocals = page.getByRole('region', { name: 'Vocals', exact: true });
@@ -204,6 +212,18 @@ test.describe('release smoke checks', () => {
       expect(uploadPayload).toMatchObject({ mimeType: 'audio/wav' });
       expect(uploadPayload.data).toMatch(/^data:audio\/wav;base64,/);
       expect(actions.filter(action => action === 'POST /api/v2/singing-references/prepare')).toHaveLength(2);
+      if (shortVoiceSongs) {
+        playbackWav = audio;
+        const generated = vocals.getByRole('region', { name: 'Generated vocal take' });
+        await generated.getByRole('button', { name: 'Retry vocal playback' }).click();
+        await expect.poll(() => generated.getByLabel('Play generated vocal').evaluate((element: HTMLAudioElement) => element.currentTime)).toBeGreaterThan(0);
+        const selectedPlayer = vocals.getByLabel('Play selected voice sample');
+        await selectedPlayer.evaluate((element: HTMLAudioElement) => element.play().catch(() => {}));
+        await expect(selectedPlayer).toHaveAttribute('src', /^blob:/);
+        await selectedPlayer.evaluate((element: HTMLAudioElement) => element.play());
+        await expect.poll(() => selectedPlayer.evaluate((element: HTMLAudioElement) => element.currentTime)).toBeGreaterThan(0);
+        expect(actions).toContain('GET /api/v2/singing-references/recorded/audio');
+      }
       await page.getByLabel('Take', { exact: true }).selectOption('earlier');
       await page.getByLabel('Track', { exact: true }).selectOption('vocal');
       await expect(page.getByLabel('Play vocal')).toHaveAttribute('src', '/fixture/vocal.wav');
