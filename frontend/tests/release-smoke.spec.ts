@@ -147,9 +147,15 @@ test.describe('release smoke checks', () => {
       if (browserName === 'chromium' && shortVoiceSongs) {
         await page.addInitScript(() => {
           let attempt = 0;
+          navigator.mediaDevices.enumerateDevices = async () => [{
+            kind: 'audioinput', deviceId: 'backup-mic', label: 'Backup microphone', groupId: 'test',
+            toJSON() { return {}; },
+          }];
           navigator.mediaDevices.getUserMedia = async constraints => {
-            if (constraints?.audio !== true) throw new Error('Expected the browser’s default microphone settings');
-            if (++attempt === 1) throw new DOMException('Permission denied', 'NotAllowedError');
+            attempt++;
+            const exactId = typeof constraints?.audio === 'object' && typeof constraints.audio.deviceId === 'object' && constraints.audio.deviceId.exact;
+            if (attempt < 3 && constraints?.audio !== true || attempt === 3 && exactId !== 'backup-mic') throw new Error('Wrong microphone selection');
+            if (attempt === 1) throw new DOMException('Permission denied', 'NotAllowedError');
             if (attempt === 3) {
               AudioContext.prototype.decodeAudioData = async () => { throw new DOMException('Unsupported decoder', 'EncodingError'); };
             }
@@ -191,9 +197,11 @@ test.describe('release smoke checks', () => {
         await expect(vocals.getByText(/No sound detected/)).toBeVisible();
         await expect(vocals.getByRole('button', { name: 'Stop recording' })).toBeEnabled({ timeout: 11000 });
         await vocals.getByRole('button', { name: 'Stop recording' }).click();
-        await expect(vocals.getByRole('alert')).toContainText('The recording is silent');
-        await expect(vocals.getByLabel('Listen to your recording')).toHaveCount(0);
-        await vocals.getByRole('button', { name: 'Record voice sample' }).click();
+        await expect(vocals.getByRole('alert')).toContainText('The microphone recorded silence');
+        await expect(vocals.getByLabel('Listen to your recording')).toHaveAttribute('src', /^blob:/);
+        await expect(vocals.getByRole('button', { name: 'Save and use sample' })).toHaveCount(0);
+        await vocals.getByRole('combobox', { name: 'Microphone' }).selectOption('backup-mic');
+        await vocals.getByRole('button', { name: 'Redo recording' }).click();
         await expect(vocals.getByText('Sound detected. Keep going.')).toBeVisible();
         await expect(vocals.getByRole('button', { name: 'Stop recording' })).toBeEnabled({ timeout: 11000 });
         await vocals.getByRole('button', { name: 'Stop recording' }).click();

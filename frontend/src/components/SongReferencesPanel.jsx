@@ -84,6 +84,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
   const [file, setFile] = useState(null);
   const [recordedSample, setRecordedSample] = useState(false);
   const [soundUnverified, setSoundUnverified] = useState(false);
+  const [soundSilent, setSoundSilent] = useState(false);
   const [sampleName, setSampleName] = useState('');
   const [sampleGenre, setSampleGenre] = useState(null);
   const [sourceKind, setSourceKind] = useState('isolated-vocal');
@@ -250,6 +251,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     const uploadNeeded = uploadedSample.current?.file !== file;
     const preparationLabel = shortSample && !reviewPlayback ? 'Saving your voice…' : 'Preparing your vocal preview…';
     work(uploadNeeded ? 'Uploading your recording…' : preparationLabel, async isCurrent => {
+      if (soundSilent) throw new Error('Record again or upload audio before using this sample.');
       if (!consent) throw new Error('Confirm ownership or the singer’s explicit permission first.');
       if (!file) throw new Error('Choose a singing recording.');
       if (!shortSample && (!Number.isFinite(Number(start)) || Number(start) < 0 || Number(length) < 16 || Number(length) > 45)) throw new Error('Choose a valid start and a 16–45 second excerpt.');
@@ -327,6 +329,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     setFile(audioFile); setSampleUrl(samplePreview.current); setError(''); setConsent(false); setNotice('');
     setRecordedSample(Boolean(take?.recorded));
     setSoundUnverified(take?.soundUnverified === true);
+    setSoundSilent(take?.soundSilent === true);
     setReviewPlayback(false);
     setSampleName(take?.recorded ? 'My voice take' : audioFile.name.replace(/\.[^.]+$/, ''));
     setPrepared(null); setListened(false);
@@ -449,10 +452,10 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
         </details>}
         {accountId && libraryStatus === 'loaded' && addingSample && <section className="song-reference-audition voice-capture" aria-label="Make a voice sample">
           <header>
-            <h3 ref={captureHeading} tabIndex={-1}>{reviewing ? (shortSample && !reviewPlayback ? 'Listen and confirm' : 'Prepare your voice sample') : 'Add your voice'}</h3>
-            <p>{reviewing ? (shortSample && !reviewPlayback ? 'Play it back. If it sounds clear, save it and we’ll select it for this song.' : 'We’ll make a clean preview for you to listen to and approve.')
+            <h3 ref={captureHeading} tabIndex={-1}>{reviewing ? (soundSilent ? 'Check your recording' : shortSample && !reviewPlayback ? 'Listen and confirm' : 'Prepare your voice sample') : 'Add your voice'}</h3>
+            {!soundSilent || !reviewing ? <p>{reviewing ? (shortSample && !reviewPlayback ? 'Play it back. If it sounds clear, save it and we’ll select it for this song.' : 'We’ll make a clean preview for you to listen to and approve.')
               : shortVoiceSongs ? 'Read at your natural pace for 8–12 seconds in a quiet room.'
-                : 'Sing or rap for 16–30 seconds without a backing track. Repeat the last two lines if you finish early.'}</p>
+                : 'Sing or rap for 16–30 seconds without a backing track. Repeat the last two lines if you finish early.'}</p> : null}
           </header>
           {!reviewing && <blockquote className="voice-practice-verse">
             <strong>Practice verse</strong>
@@ -462,6 +465,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
           {reviewing && <audio controls src={sampleUrl || undefined} preload="metadata" onPlay={audioPlayed} aria-label="Listen to your recording"
             onError={() => { if (!reviewPlayback) { setReviewPlayback(true); setConsent(false); } }} />}
           {reviewing && soundUnverified && <p>The browser couldn’t check the sound automatically. Play the clip before using it.</p>}
+          {reviewing && soundSilent && <p role="alert">The microphone recorded silence. You can play the clip to check it. To use a voice, choose another microphone and redo the recording, or upload an audio file.</p>}
           <div className="voice-capture-actions">
             <VoiceSampleRecorder key={accountId} hasTake={Boolean(file)} disabled={Boolean(busy)}
               onFile={selectSample} onError={setError} onActiveChange={recordingChanged}
@@ -478,11 +482,11 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
               }} />
           </div>
           {!file && !recording && <p>{uploadHint}</p>}
-          {reviewing && shortSample && !reviewPlayback && <button type="button" className="voice-text-action" disabled={locked} onClick={() => {
+          {reviewing && !soundSilent && shortSample && !reviewPlayback && <button type="button" className="voice-text-action" disabled={locked} onClick={() => {
             setReviewPlayback(true); setConsent(false);
           }}>Can’t play the recording?</button>}
-          {reviewing && reviewPlayback && <p role="status">Make a playable preview, then listen and confirm before saving.</p>}
-          {reviewing && <>
+          {reviewing && !soundSilent && reviewPlayback && <p role="status">Make a playable preview, then listen and confirm before saving.</p>}
+          {reviewing && !soundSilent && <>
             {!recordedSample && <label>Recording type<select value={sourceKind} onChange={e => { setSourceKind(e.target.value); setConsent(false); }} disabled={locked}>
               {shortVoiceSongs && <option value="short-voice">Short clip of my voice</option>}
               <option value="isolated-vocal">Vocal with no backing music</option>
@@ -501,6 +505,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
               <button type="button" disabled={locked} onClick={cancelSample}>Cancel</button>
             </div>
           </>}
+          {reviewing && soundSilent && <button type="button" className="voice-text-action" onClick={cancelSample}>Cancel</button>}
           {!file && showNewSample && !recording && <button type="button" className="voice-text-action" onClick={cancelSample}>Back to saved samples</button>}
           {reviewing && <>
             <details className="voice-upload"><summary>Sample details</summary><div className="voice-sample-fields">

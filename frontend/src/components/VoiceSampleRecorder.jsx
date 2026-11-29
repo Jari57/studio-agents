@@ -45,6 +45,9 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
   const [peak, setPeak] = useState(null);
   const [inputMuted, setInputMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
+  const [inputs, setInputs] = useState([]);
+  const [inputId, setInputId] = useState('');
+  const [inputLabel, setInputLabel] = useState('');
   const supported = typeof MediaRecorder === 'function' && Boolean(globalThis.navigator?.mediaDevices?.getUserMedia);
 
   useEffect(() => () => {
@@ -81,7 +84,7 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
         } catch { /* Device capture can still work without Web Audio. */ }
       }
       // Let the browser use its normal microphone processing and routing.
-      session.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      session.stream = await navigator.mediaDevices.getUserMedia({ audio: inputId ? { deviceId: { exact: inputId } } : true });
       if (active.current !== session) {
         session.stream.getTracks().forEach(track => track.stop());
         return;
@@ -91,6 +94,10 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
         if (finish(session)) onError('No active microphone was found. Check your device or upload audio.');
         return;
       }
+      setInputLabel(mic.label || '');
+      navigator.mediaDevices.enumerateDevices?.().then(devices => {
+        if (active.current === session) setInputs(devices.filter(device => device.kind === 'audioinput' && device.deviceId && device.deviceId !== 'default'));
+      }).catch(() => {});
       setInputMuted(mic.muted || !mic.enabled);
       const checkMute = () => { if (active.current === session) setInputMuted(mic.muted || !mic.enabled); };
       mic.addEventListener('mute', checkMute);
@@ -126,6 +133,11 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
       startRecording(session);
     } catch (error) {
       if (!finish(session)) return;
+      if (inputId && ['OverconstrainedError', 'NotFoundError'].includes(error.name)) {
+        setInputId('');
+        onError('The selected microphone is unavailable. Studio switched back to the default input. Try recording again.');
+        return;
+      }
       onError(error.name === 'NotAllowedError'
         ? 'Microphone access is blocked. Allow it in your browser or upload a recording.'
         : 'The microphone could not start. Check your input device or upload a recording.');
@@ -158,13 +170,10 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
         const file = new File(chunks, `My voice sample.${extension}`, { type });
         const hasSound = await recordedSound(file, session.context);
         if (!finish(session)) return;
-        if (hasSound === false) {
-          onError('The recording is silent. Check that your microphone is selected and unmuted, then try again or upload audio.');
-          return;
-        }
         onFile(file, {
           recorded: true, duration: (session.stoppedAt - session.startedAt) / 1000,
           soundUnverified: hasSound === null,
+          soundSilent: hasSound === false,
         });
       };
       recorder.start();
@@ -192,6 +201,14 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
     : peak >= 1 ? 'Sound detected. Keep going.'
     : 'No sound detected. Speak closer or check your microphone.';
   return <div className="voice-sample-recorder">
+    {state === 'idle' && inputs.length > 0 && <label>Microphone
+      <select value={inputId} disabled={disabled} onChange={event => setInputId(event.target.value)}>
+        <option value="">Browser default</option>
+        {inputs.map((input, index) => <option key={input.deviceId} value={input.deviceId}>{input.label || `Microphone ${index + 1}`}</option>)}
+      </select>
+    </label>}
+    {inputLabel && state === 'recording' && <p>Recording from {inputLabel}</p>}
+    {inputLabel && state === 'idle' && hasTake && <p>Last recording used {inputLabel}.</p>}
     {state === 'recording' && <p className="voice-mic-feedback" data-overload={inputMuted || (peak !== null && peak >= 98)}>{level}</p>}
     <div className="voice-recorder-actions">
       {state === 'recording' ? <>
