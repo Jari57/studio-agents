@@ -202,7 +202,8 @@ function createProductionJobService({ getDb, admin, logger = console }) {
         snapshot: input.snapshot ? {
           outputs: sanitizeOutputs(input.snapshot.outputs),
           mediaUrls: sanitizeMediaUrls(input.snapshot.mediaUrls),
-          videoJobId: /^video_\d+_[a-z0-9]+$/.test(input.snapshot.videoJobId || '') ? input.snapshot.videoJobId : null
+          videoJobId: /^video_\d+_[a-z0-9]+$/.test(input.snapshot.videoJobId || '') ? input.snapshot.videoJobId : null,
+          performanceId: boundedString(input.snapshot.performanceId, 128) || null
         } : current.snapshot,
         lastError: boundedString(input.lastError, 1000),
         revision: requestedRevision,

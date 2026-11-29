@@ -25,7 +25,7 @@ import { quickProductionPlan, quickBriefPreferences, songLyricStructure, generat
 import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics } from '../utils/songwriting.mjs';
 import { LATIN_SONG_GENRES, LATIN_GENRE_PRESETS, detectLatinGenre } from '../utils/latinGenres.mjs';
 import { collectProjectExport, downloadVerifiedMedia } from '../utils/projectExport.mjs';
-import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, replacedSongSource } from '../utils/songSession.mjs';
+import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, recoverSongPerformance, replacedSongSource, soundtrackChanged } from '../utils/songSession.mjs';
 import { accountStorage, accountRequestHeaders } from '../utils/accountStorage.mjs';
 import { vocalGenerationRequest, requestVocalGeneration, requestPackageVocal, vocalTakeAsset, projectWithVocalTake, projectWithCurrentVocal, projectWithAlternateVocal } from '../utils/vocalGeneration.mjs';
 import { productionScope, productionPrerequisiteError, unfinishedProductionSteps, mergeCurrentMedia, artworkRequestPrompt, artworkDirectionRequest, confirmProjectSave as confirmCloudProjectSave, currentRunLyrics, TEXT_PROVIDER_PAUSE } from '../utils/productionIntegrity.mjs';
@@ -2400,6 +2400,7 @@ export default function StudioOrchestratorV2({
   const [retryingStep, setRetryingStep] = useState(null); // ID of pipeline step currently being retried
   const retryStepLock = useRef(false);
   const [recoveredProductionJob, setRecoveredProductionJob] = useState(null);
+  const [pendingProductionResume, setPendingProductionResume] = useState(null);
   const productionRunStartedRef = useRef(false);
   const [isRecoveringProduction, setIsRecoveringProduction] = useState(false);
   const recoverySummary = recoveredProductionSummary(recoveredProductionJob?.steps);
@@ -2710,6 +2711,7 @@ export default function StudioOrchestratorV2({
     outputsRef.current = { lyrics: null, audio: null, visual: null, video: null };
     mediaUrlsRef.current = { audio: null, image: null, video: null, vocals: null, lyricsVocal: null, mixedAudio: null };
     setRecoveredProductionJob(null);
+    setPendingProductionResume(null);
     setIsRecoveringProduction(false);
     setOutputs({ lyrics: null, audio: null, visual: null, video: null });
     setMediaUrls({ audio: null, image: null, video: null, vocals: null, lyricsVocal: null, mixedAudio: null });
@@ -3222,7 +3224,9 @@ export default function StudioOrchestratorV2({
         snapshot: {
           outputs: outputsRef.current,
           mediaUrls: mediaUrlsRef.current,
-          videoJobId: productionVideoJobRef.current
+          videoJobId: productionVideoJobRef.current,
+          performanceId: currentSongSessionRef.current?.renderedMixSignature === 'provider-original'
+            ? currentSongSessionRef.current.performance?.id : null
         }
       };
       const result = await checkpointProductionJob(headers, jobId, payload);
@@ -3315,6 +3319,11 @@ export default function StudioOrchestratorV2({
     if (!sameOpenRun) {
       outputsRef.current = { ...(job.snapshot?.outputs || {}) };
       mediaUrlsRef.current = { ...(job.snapshot?.mediaUrls || {}) };
+      const performance = recoverSongPerformance(mediaUrlsRef.current, job.snapshot?.performanceId);
+      setMusicVideoUrl(mediaUrlsRef.current.video || null);
+      setFinalMixPreview(null);
+      setActivePerformance(performance);
+      setRenderedMixSignature(performance ? 'provider-original' : '');
     }
     pipelineStepsRef.current = job.steps;
     setOutputs(outputsRef.current);
@@ -3337,13 +3346,19 @@ export default function StudioOrchestratorV2({
       setVoiceStyle(job.settings.voiceStyle || (job.settings.voiceSource === 'personal' ? 'cloned' : 'singer'));
       setPersonalReferenceId(job.settings.personalReferenceId || null);
     }
-    setTimeout(() => handleGenerateRef.current?.({
-      agentSelection: job.agentSelection,
-      includeVocals: job.settings?.includeVocals !== false,
-      completionMessage: 'Recovered production complete!',
-      resumeJob: job
-    }), 0);
+    setPendingProductionResume(job);
   }, [isGenerating, recoveredProductionJob, existingProject?.id]);
+
+  useEffect(() => {
+    if (!isOpen || !pendingProductionResume) return;
+    setPendingProductionResume(null);
+    void handleGenerateRef.current?.({
+      agentSelection: pendingProductionResume.agentSelection,
+      includeVocals: pendingProductionResume.settings?.includeVocals !== false,
+      completionMessage: 'Recovered production complete!',
+      resumeJob: pendingProductionResume
+    });
+  }, [isOpen, pendingProductionResume]);
 
   // Discard an unfinished run for good. Without cancelling it on the server it
   // is re-offered (and previously re-loaded) on every orchestrator open.
@@ -3651,7 +3666,7 @@ export default function StudioOrchestratorV2({
           incrementAttempt: true,
           currentStep: steps.find((step) => step.status !== 'done')?.id || steps[0]?.id,
           steps,
-          snapshot: { outputs: outputsRef.current, mediaUrls: mediaUrlsRef.current, videoJobId: productionVideoJobRef.current }
+          snapshot: { ...resumeJob.snapshot, outputs: outputsRef.current, mediaUrls: mediaUrlsRef.current }
         });
       } else if (headers.Authorization) {
         productionRunKeyRef.current = crypto.randomUUID();
@@ -4121,12 +4136,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       
       toast.dismiss('gen-all');
       let vocalProjectSaved = false;
-      const recoveredVocalNeedsSave = resumeJob && pipelineStepsRef.current.some(step => step.id === 'vocals' && step.status !== 'done');
-      if ((!existingProject?.id || recoveredVocalNeedsSave) && requestedScope.vocals
-        && hasVocals && mediaDurabilityRef.current.vocals !== false) {
+      if (requestedScope.vocals && hasVocals && mediaDurabilityRef.current.vocals !== false) {
         vocalProjectSaved = await handleCreateProjectRef.current?.({ automatic: true, agentSelection: currentSelectedAgents });
         updatePipelineStep('vocals', vocalProjectSaved ? 'done' : 'error',
-          vocalProjectSaved ? '' : 'The vocal was created but could not be added to the project. Retry saving the take.');
+          vocalProjectSaved ? '' : 'The vocal is ready, but the production could not be saved to your project. Resume to retry the save.');
       }
       const failedSteps = unfinishedProductionSteps(pipelineStepsRef.current);
       if (failedSteps.length > 0) {
@@ -4652,6 +4665,15 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         return await saveAlternateVocal(take);
       }
       const replacement = replacedSongSource('vocals', data, crypto.randomUUID());
+      if (mediaUrlsRef.current.video && soundtrackChanged(mediaUrlsRef.current, replacement.media)) {
+        replacement.media.video = null;
+        setMusicVideoUrl(null);
+        productionVideoJobRef.current = null;
+        if (useCheckpointKey) {
+          updatePipelineStep('video', 'pending');
+          updatePipelineStep('mux', 'pending');
+        }
+      }
       setActivePerformance(replacement.performance);
       setFinalMixPreview(null);
       currentSongSessionRef.current = { ...currentSongSessionRef.current,
@@ -4672,7 +4694,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       generatedVocalAssetRef.current = vocalAsset;
       let saved = data.isDurable !== false;
       if (!saved) lastAudioErrorRef.current = 'The vocal was created but could not be saved to cloud storage. Download it before closing.';
-      if (saved && existingProject && (onSaveToProject || onCreateProject)) {
+      if (saved && !useCheckpointKey && existingProject && (onSaveToProject || onCreateProject)) {
         try {
           const updated = projectWithVocalTake(existingProject, vocalAsset);
           await confirmProjectSave(onSaveToProject || onCreateProject, updated);
@@ -6665,6 +6687,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       }),
       assets,
       outputs,
+      songSession: currentSongSessionRef.current,
       mediaUrls: { ...mediaUrls },
       ...(existingProject?.sessionState ? { sessionState: existingProject.sessionState } : {}),
       coverImage: formatImageSrc(mediaUrls.image) || existingProject?.coverImage || null

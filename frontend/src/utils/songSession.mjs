@@ -46,6 +46,18 @@ export function authoritativeMaster(media = {}, preview) {
   return media.mixedAudio || (typeof preview === 'object' && preview?.mixedAudioUrl) || null;
 }
 
+export function recoverSongPerformance(media, id) {
+  const vocalUrl = media.vocals || media.lyricsVocal;
+  return id && vocalUrl && media.audio && media.mixedAudio
+    ? { id, vocalUrl, instrumentalUrl: media.audio, masterUrl: media.mixedAudio }
+    : null;
+}
+
+export function soundtrackChanged(previous, next) {
+  return ['mixedAudio', 'audio', 'vocals'].some(key => Object.hasOwn(next, key)
+    && (next[key] || null) !== (key === 'vocals' ? previous.vocals || previous.lyricsVocal || null : previous[key] || null));
+}
+
 // Apply only after a successful source replacement. Explicit null prevents
 // restoring a historical master that no longer matches the current stems.
 export function replacedSongSource(source, data, performanceId) {

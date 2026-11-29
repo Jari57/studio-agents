@@ -1,10 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster } from '../src/utils/songSession.mjs';
+import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, recoverSongPerformance } from '../src/utils/songSession.mjs';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { withProductionConfig, mergeProductionAssets } from '../src/utils/productionProjectConfig.mjs';
 import { confirmProjectSave as confirmCloudProjectSave } from '../src/utils/productionIntegrity.mjs';
+
+test('a recovered package restores the audible performance from its checkpoint', () => {
+  const media = { audio: 'beat', lyricsVocal: 'vocal', mixedAudio: 'master' };
+  assert.deepEqual(recoverSongPerformance(media, 'take-id'), {
+    id: 'take-id', vocalUrl: 'vocal', instrumentalUrl: 'beat', masterUrl: 'master',
+  });
+  assert.equal(recoverSongPerformance({ ...media, audio: null }, 'take-id'), null);
+  assert.equal(recoverSongPerformance(media), null);
+});
 
 test('the actual save wrapper acknowledges its submitted master/settings snapshot, not a later unsaved edit', async () => {
   const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');

@@ -30,6 +30,32 @@ const result = { audioUrl: 'https://example.test/vocal.mp3', instrumentalUrl: 'h
   mixedAudioUrl: 'https://example.test/master.mp3', performanceId: 'performance',
   performanceType: 'coherent-song-stems', wasMixed: true, provider: 'minimax-music-2.6-demucs' };
 
+test('switching the current vocal keeps historical video but only exports a newly synced video', () => {
+  const previous = { audio: 'old-beat', vocals: 'old-vocal', mixedAudio: 'old-master', video: 'old-video' };
+  const original = { mediaUrls: previous,
+    assets: [{ id: 'old-video', type: 'video', videoUrl: 'old-video' }],
+    sessionState: { tracks: [{ id: 'vocal', role: 'vocal', url: previous.vocals, offset: 0.25, trimStart: 0.1, volume: 0.7 }] } };
+  const take = vocalTakeAsset(result, { id: 'new-take' });
+  const replacement = projectWithVocalTake(original, take);
+  assert.equal(restoreProjectOutputs(replacement).media.video, null);
+  assert.ok(replacement.assets.some(asset => asset.id === 'old-video'));
+  assert.equal(replacement.sessionState.tracks[0].offset, 0);
+  assert.equal(replacement.sessionState.tracks[0].trimStart, 0);
+  assert.equal(replacement.sessionState.tracks[0].volume, 0.7);
+  const packageProject = projectWithCurrentVocal({ ...replacement,
+    mediaUrls: { ...replacement.mediaUrls, video: 'new-synced-video' } }, take, take.id, previous);
+  assert.equal(restoreProjectOutputs(packageProject).media.video, 'new-synced-video');
+  assert.equal(restoreProjectOutputs(packageProject).media.vocals, result.audioUrl);
+  assert.throws(() => normalizeVocalResult({ ...result, mixedAudioUrl: result.audioUrl }), /three separate audio files/);
+  const recovered = projectWithCurrentVocal({ assets: [], mediaUrls: packageProject.mediaUrls, songSession: {
+    voiceSource: 'personal', voiceStyle: 'cloned', personalReferenceId: 'saved-sample',
+    performance: { id: result.performanceId, vocalUrl: result.audioUrl,
+      instrumentalUrl: result.instrumentalUrl, masterUrl: result.mixedAudioUrl },
+  } }, null, 'restored-asset');
+  assert.equal(recovered.assets.find(asset => asset.type === 'vocal').settings.personalReferenceId, 'saved-sample');
+  assert.deepEqual(recovered.assets.map(asset => asset.metadata.performanceId), Array(3).fill(result.performanceId));
+});
+
 test('all vocal entry points preserve the full lyric, language, style and duration', () => {
   const lyrics = `Opening stanza\n${'Sing this line\n'.repeat(180)}[Chorus]\nKeep the opening too`;
   assert.ok(lyrics.length > 1500 && lyrics.length < 3500);

@@ -1,4 +1,6 @@
 // One contract for agent, orchestrator, and canvas vocal creation.
+import { soundtrackChanged } from './songSession.mjs';
+
 export const VOCAL_GENERATION_ENDPOINT = '/api/generate-speech';
 // Music creation (300s), stem extraction (180s), then durable media storage.
 export const VOCAL_REQUEST_TIMEOUT_MS = 600000;
@@ -57,6 +59,10 @@ export function normalizeVocalResult(data = {}) {
   if (data.performanceType === 'coherent-song-stems' &&
       (!playable(data.instrumentalUrl) || !playable(data.mixedAudioUrl))) {
     throw new Error('The song is missing its matching accompaniment or master. No incomplete take was added.');
+  }
+  if (data.performanceType === 'coherent-song-stems' &&
+      new Set([audioUrl, data.instrumentalUrl, data.mixedAudioUrl]).size !== 3) {
+    throw new Error('The song did not return three separate audio files. No incomplete take was added.');
   }
   if (data.wasMixed && !data.mixedAudioUrl && !data.vocalUrl) {
     throw new Error('The provider returned a mix without a separate vocal stem. No mix was added as a vocal.');
@@ -135,19 +141,29 @@ export function projectWithCurrentVocal(project, generatedTake, id, previousMedi
   const vocalUrl = vocals || lyricsVocal;
   if (!playable(vocalUrl)) return project;
   const take = generatedTake?.audioUrl === vocalUrl ? generatedTake : null;
-  const asset = take || vocalTakeAsset({ audioUrl: vocalUrl }, {
+  const session = project.songSession || {};
+  const performance = session.performance;
+  const matchedPerformance = performance?.vocalUrl === vocalUrl && performance.instrumentalUrl === audio
+    && performance.masterUrl === mixedAudio;
+  const asset = take || vocalTakeAsset({
+    audioUrl: vocalUrl,
+    ...(matchedPerformance && { performanceId: performance.id, instrumentalUrl: audio, mixedAudioUrl: mixedAudio }),
+  }, {
     id, content: project.outputs?.vocals || project.outputs?.lyrics || '',
+    settings: { isPersonalVoice: session.voiceSource === 'personal', voiceStyle: session.voiceStyle || 'singer',
+      personalReferenceId: session.personalReferenceId || null, outputFormat: session.outputFormat || 'music' },
   });
   const updated = projectWithVocalTake({
     ...project, mediaUrls: { ...project.mediaUrls, vocals: previousMedia?.vocals,
       lyricsVocal: previousMedia?.lyricsVocal, audio: previousMedia?.audio || audio },
   }, {
     ...asset,
-    instrumentalUrl: take?.instrumentalUrl === audio ? audio : null,
+    instrumentalUrl: asset.instrumentalUrl === audio ? audio : null,
     mixedAudioUrl: mixedAudio || null,
     songStoragePath: take?.mixedAudioUrl === mixedAudio ? take?.songStoragePath : null,
   });
-  return { ...updated, mediaUrls: { ...updated.mediaUrls, audio } };
+  return { ...updated, mediaUrls: { ...updated.mediaUrls, audio,
+    ...(Object.hasOwn(project.mediaUrls || {}, 'video') ? { video: project.mediaUrls.video } : {}) } };
 }
 
 export function projectWithAlternateVocal(project, take) {
@@ -180,13 +196,16 @@ export function projectWithVocalTake(project, asset) {
   const mediaUrls = { ...oldMedia, vocals: vocal.audioUrl, lyricsVocal: vocal.audioUrl,
     mixedAudio: vocal.mixedAudioUrl || null,
     ...(vocal.instrumentalUrl ? { audio: vocal.instrumentalUrl } : {}) };
+  if (oldMedia.video && soundtrackChanged(oldMedia, mediaUrls)) mediaUrls.video = null;
   const replaceLane = (tracks, previousUrl, url, role, assetId) => {
     if (!url) return tracks;
     let replaced = false;
     const next = tracks.map(track => {
       if ((previousUrl && track.url === previousUrl) || (!previousUrl && !replaced && track.role === role)) {
         replaced = true;
-        return { ...track, url, assetId };
+        const timing = vocal.instrumentalUrl && track.url !== url
+          ? { offset: 0, trimStart: 0, trimEnd: null, fadeIn: 0, fadeOut: 0 } : {};
+        return { ...track, ...timing, url, assetId };
       }
       return track;
     });
