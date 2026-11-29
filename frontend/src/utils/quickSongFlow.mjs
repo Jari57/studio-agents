@@ -42,6 +42,23 @@ export function songLyricStructure(duration, structure = 'full') {
   return `${structure === 'extended' ? 'EXTENDED' : structure === 'single' ? 'SINGLE' : 'FULL'} SONG — target approximately ${seconds} seconds. Scale verses and chorus repeats to that duration, leaving space for the instrumental. About ${Math.round(seconds * 1.5)} words maximum.`;
 }
 
+export function generatedVocalExcerpt(lyrics, limit = 400) {
+  const text = String(lyrics || '').trim();
+  const lines = text.split(/\r?\n/);
+  const complete = [];
+  let length = 0;
+  for (const line of lines) {
+    if (length + line.length + (complete.length ? 1 : 0) > limit) break;
+    length += line.length + (complete.length ? 1 : 0);
+    complete.push(line);
+  }
+  while (/^\s*\[[^\]]+\]\s*$/.test(complete.at(-1) || '')) complete.pop();
+  const excerpt = complete.join('\n').trim();
+  if (excerpt) return excerpt;
+  const words = text.replace(/^\[[^\]\r\n]+\]\s*/, '').slice(0, limit + 1);
+  return words.length <= limit ? words : words.replace(/\s+\S*$/, '').slice(0, limit).trim();
+}
+
 export function musicalStageLabel(status) {
   if (status === 'generating-musical-performance' || status === 'minimax-starting') return 'Creating the sung performance and its accompaniment';
   if (status === 'separating-vocal') return 'Separating matching vocal and instrumental stems';

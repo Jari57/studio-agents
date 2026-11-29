@@ -1,15 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { quickProductionPlan, quickBriefPreferences, songLyricStructure, musicalStageLabel, songDirectionBrief, recoveryOfferVisible, quickSongJourney } from '../src/utils/quickSongFlow.mjs';
+import { quickProductionPlan, quickBriefPreferences, songLyricStructure, generatedVocalExcerpt, musicalStageLabel, songDirectionBrief, recoveryOfferVisible, quickSongJourney } from '../src/utils/quickSongFlow.mjs';
 import { readFileSync } from 'node:fs';
 import { restoreProductionConfig } from '../src/utils/productionProjectConfig.mjs';
 
-test('new projects default to a complete song without purchasing artwork or video', () => {
+test('new projects default to a whole release and retain an explicit song-only choice', () => {
   const defaults = restoreProductionConfig(null);
-  assert.equal(defaults.quickOutcome, 'song');
+  assert.equal(defaults.quickOutcome, 'full-package');
   const plan = quickProductionPlan(defaults.quickOutcome);
   assert.equal(plan.includeVocals, true);
-  assert.deepEqual(plan.agentSelection, { lyrics: 'ghost', audio: 'beat', visual: null, video: null });
+  assert.deepEqual(plan.agentSelection, { lyrics: 'ghost', audio: 'beat', visual: 'album', video: 'video-creator' });
+  assert.deepEqual(quickProductionPlan('song').agentSelection, { lyrics: 'ghost', audio: 'beat', visual: null, video: null });
+});
+test('automatic short takes use complete lyric lines without a dangling section label', () => {
+  assert.equal(generatedVocalExcerpt('[Verse]\nMeet me tonight.\n[Chorus]\n' + 'x'.repeat(400)), '[Verse]\nMeet me tonight.');
+  assert.equal(generatedVocalExcerpt('An entire short lyric.'), 'An entire short lyric.');
 });
 test('Basic and Advanced share the visible vocal setup and Advanced controls can open before lyrics exist', () => {
   const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');

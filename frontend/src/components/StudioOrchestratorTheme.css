@@ -84,6 +84,11 @@
 .studio-arrangement-card > header { margin-bottom: 12px; }
 .studio-arrangement-card > header h2 { margin: 0; font-size: 1.15rem; color: var(--studio-ink); }
 .studio-arrangement-card > header p { margin: 4px 0 0; color: var(--studio-muted); font-size: .8rem; line-height: 1.5; }
+.studio-own-lyrics { margin-block-end: 12px; color: var(--studio-ink); }
+.studio-own-lyrics summary { cursor: pointer; width: fit-content; padding: 8px 0; font-size: .86rem; }
+.studio-own-lyrics label { display: grid; gap: 6px; font-size: .85rem; }
+.studio-own-lyrics textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 10px; border: 1px solid var(--studio-border); border-radius: 8px; background: var(--studio-surface-alt); color: var(--studio-ink); font: inherit; }
+.studio-own-lyrics p { margin: 6px 0; color: var(--studio-muted); font-size: .8rem; }
 .song-references-panel { margin: 0 0 16px; border: 1px solid var(--studio-border); border-inline-start: 3px solid var(--studio-accent); border-radius: 12px; background: var(--studio-surface); color: var(--studio-ink); }
 .song-voice-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; padding: 12px 16px; }
 .song-voice-title { display: flex; align-items: center; gap: 9px; }

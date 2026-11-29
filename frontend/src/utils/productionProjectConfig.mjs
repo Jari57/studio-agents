@@ -15,7 +15,7 @@ export function serializeProductionConfig(config = {}) {
 
 export function restoreProductionConfig(project) {
   if (project?.productionConfig?.version === 1) return serializeProductionConfig(project.productionConfig);
-  if (!project?.id) return serializeProductionConfig({ selectedAgents: { ...defaults, visual: null, video: null }, quickMode: true, quickOutcome: 'song' });
+  if (!project?.id) return serializeProductionConfig({ selectedAgents: defaults, quickMode: true, quickOutcome: 'full-package' });
 
   // Legacy projects did not record generation scope. Infer only the outputs
   // already present, and open Advanced mode so a full package is never silently

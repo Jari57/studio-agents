@@ -75,7 +75,7 @@ function ReferencePlayer({ reference, label, loadAudio, onPlay }) {
 
 export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid, accountId, references, onReferencesChange,
   voiceSource, onVoiceSourceChange, voiceStyle, onVoiceStyleChange, personalReferenceId, onPersonalReferenceChange, onLibraryChange,
-  lyricsExcerpt, onLyricsExcerptChange, genres = [], projectGenre, generatedVocalSrc, alternateSong, voiceAction, onContinueToSong, onOpenAdvancedVocals }) {
+  genres = [], projectGenre, generatedVocalSrc, alternateSong, voiceAction, onContinueToSong, onOpenAdvancedVocals }) {
   const [library, setLibrary] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [libraryStatus, setLibraryStatus] = useState('loading');
@@ -350,7 +350,6 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
   const locked = Boolean(busy || recording);
   const reviewing = Boolean(file) && !recording;
   const readyToCreate = Boolean(selectedReference) && !addingSample && !prepared;
-  const needsExcerpt = readyToCreate && selectedReference.sourceKind !== 'short-voice';
   const savedVoiceUnavailable = selectedReference?.sourceKind === 'short-voice' && !shortVoiceSongs;
   const activeVoiceAction = voiceAction && (voiceSource === 'studio' || readyToCreate);
   useEffect(() => {
@@ -398,22 +397,17 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
         {accountId && libraryStatus === 'loading' && <p role="status">Loading your saved samples…</p>}
         {accountId && libraryStatus === 'error' && <button type="button" onClick={() => setLibraryAttempt(attempt => attempt + 1)}>Retry voice library</button>}
         {readyToCreate && <div className="voice-ready">
-          <h3 ref={readyHeading} tabIndex={-1}>{savedVoiceUnavailable || needsExcerpt ? 'Voice sample saved' : 'Voice ready for this song'}</h3>
+          <h3 ref={readyHeading} tabIndex={-1}>{savedVoiceUnavailable ? 'Voice sample saved' : 'Voice ready for this song'}</h3>
           <p>Using {selectedReference.name || 'your saved voice sample'}.</p>
           <ReferencePlayer key={selectedReference.id} reference={selectedReference} loadAudio={loadReferenceAudio}
             onPlay={audioPlayed} label="Play selected voice sample" />
           {savedVoiceUnavailable && <p>Song generation from this sample is temporarily unavailable. You can still play it below.</p>}
-          {!savedVoiceUnavailable && !needsExcerpt && <p>This sample will be used when you create the song below.</p>}
-          {!savedVoiceUnavailable && !needsExcerpt && onContinueToSong && <button type="button" className="voice-text-action"
+          {!savedVoiceUnavailable && <p>Studio will use this sample for the vocal.</p>}
+          {!savedVoiceUnavailable && onContinueToSong && <button type="button" className="voice-text-action"
             onClick={onContinueToSong}>Continue to song setup</button>}
         </div>}
-        {needsExcerpt && <label>Lyrics for this take<textarea id="personal-vocal-lyrics" value={lyricsExcerpt} onChange={e => onLyricsExcerptChange(e.target.value)} rows={3}
-          disabled={locked || voiceAction?.busy} aria-describedby="personal-lyrics-capacity" />
-          <span id="personal-lyrics-capacity">This sample creates one sung or rapped take. Add a verse or hook up to 400 characters. {lyricsExcerpt.length}/400</span>
-        </label>}
         {activeVoiceAction && voiceSource === 'personal' && <div className="voice-recorder-actions">
-          <button type="button" className="voice-primary" disabled={locked || voiceAction.busy || voiceAction.unavailable
-            || (needsExcerpt && (!lyricsExcerpt.trim() || lyricsExcerpt.trim().length > 400))}
+          <button type="button" className="voice-primary" disabled={locked || voiceAction.busy || voiceAction.unavailable}
             onClick={voiceAction.run}>{voiceAction.label}</button>
         </div>}
         {accountId && libraryStatus === 'loaded' && !addingSample && !prepared && <button type="button" className="voice-text-action" disabled={locked || voiceAction?.busy} onClick={() => {

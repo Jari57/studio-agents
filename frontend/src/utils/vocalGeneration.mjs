@@ -36,6 +36,8 @@ export function vocalGenerationRequest(options = {}) {
   request.speakerUrl = request.isPersonalVoice && !options.shortVoiceSong ? options.speakerUrl || null : null;
   request.elevenLabsVoiceId = musical ? null : options.elevenLabsVoiceId || null;
   request.personalReferenceId = request.isPersonalVoice && musical ? options.personalReferenceId : null;
+  if (request.personalReferenceId && options.shortVoiceSong) request.personalSong = true;
+  else delete request.personalSong;
   request.preferredProvider = musical ? (personalAudition ? 'minimax-music' : null) : options.preferredProvider || null;
   delete request.shortVoiceSong;
   delete request.personalLyricsExcerpt;

@@ -22,7 +22,7 @@ import StudioOnboarding from './StudioOnboarding';
 import StudioOutputActions from './StudioOutputActions';
 import './StudioOrchestratorTheme.css';
 import { productionJobMatchesProject } from '../utils/productionRecovery.mjs';
-import { quickProductionPlan, quickBriefPreferences, songLyricStructure, musicalStageLabel, songDirectionBrief, recoveryOfferVisible, quickSongJourney } from '../utils/quickSongFlow.mjs';
+import { quickProductionPlan, quickBriefPreferences, songLyricStructure, generatedVocalExcerpt, musicalStageLabel, songDirectionBrief, recoveryOfferVisible, quickSongJourney } from '../utils/quickSongFlow.mjs';
 import { LATIN_SONG_GENRES, LATIN_GENRE_PRESETS, detectLatinGenre } from '../utils/latinGenres.mjs';
 import { collectProjectExport, downloadVerifiedMedia } from '../utils/projectExport.mjs';
 import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, replacedSongSource } from '../utils/songSession.mjs';
@@ -2416,7 +2416,7 @@ export default function StudioOrchestratorV2({
   const [singingLibrary, setSingingLibrary] = useState({ references: [], status: 'idle', ownerUid: null });
   const shortVoiceSong = outputFormat === 'music' && voiceSource === 'personal'
     && singingLibrary.shortVoiceSongs === true
-    && singingLibrary.references.some(item => item.id === personalReferenceId && item.sourceKind === 'short-voice');
+    && singingLibrary.references.some(item => item.id === personalReferenceId && item.status === 'ready');
   const [activePerformance, setActivePerformance] = useState(null);
   const [renderedMixSignature, setRenderedMixSignature] = useState('');
   const currentSongSessionRef = useRef(null);
@@ -3515,11 +3515,10 @@ export default function StudioOrchestratorV2({
     }
 
     // Track whether we're starting fresh (state was cleared)
-    if (voiceSource === 'personal' && outputFormat === 'music' && !shortVoiceSong && productionScope(requestedAgents, includeVocals).vocals
-      && !(resumeJob && mediaUrlsRef.current.vocals)
-      && (!personalLyricsExcerpt.trim() || personalLyricsExcerpt.trim().length > 400)) {
-      openSongVoiceSettings();
-      toast.error('Add a verse or hook of 1–400 characters under Lyrics for this take.');
+    const suppliedLyrics = outputFormat === 'music' ? personalLyricsExcerpt.trim() : '';
+    const lyricLimit = voiceSource === 'personal' && !shortVoiceSong ? 400 : 3500;
+    if (suppliedLyrics.length > lyricLimit && requestedAgents.lyrics && !(resumeJob && outputsRef.current.lyrics)) {
+      toast.error(`Shorten your supplied lyrics to ${lyricLimit} characters or clear them to let Studio write them.`);
       return;
     }
     let freshGeneration = false;
@@ -3744,6 +3743,8 @@ Include: camera angles, text overlays, transition types, music cues, and engagem
         ${slot === 'lyrics' ? `LYRICS AGENT INSTRUCTIONS:
 Write ONLY the lyrics with clear section labels: [Verse 1], [Pre-Chorus], [Chorus], [Verse 2], [Bridge], [Outro].
 SONG STRUCTURE: ${songLyricStructure(duration, songStructure)}
+${outputFormat === 'music' && voiceSource === 'personal' && includeVocals && !shortVoiceSong
+  ? 'Write one complete short verse and hook in 400 characters or fewer, including section labels. This is the limit for this voice mode.' : ''}
 LANGUAGE: ${language} — ALL lyrics MUST be written entirely in ${language}. Every word, every line.${language !== 'English' ? ` Do NOT write in English. The song is in ${language}.` : ''}
 REQUIREMENTS:
 - START your response with [Verse 1] or [Intro] — no preamble, no title, no description
@@ -3885,11 +3886,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         // A recovered lyric checkpoint is authoritative even if the later
         // vocal stage never started. Reusing it avoids paying for the same
         // writing stage twice after a refresh.
-        if (voiceSource === 'personal' && outputFormat === 'music' && includeVocals && !shortVoiceSong) {
-          lyricsResult = personalLyricsExcerpt.trim();
+        if (suppliedLyrics && !(resumeJob && outputsRef.current.lyrics)) {
+          lyricsResult = suppliedLyrics;
           outputsRef.current = { ...outputsRef.current, lyrics: lyricsResult };
           setOutputs(prev => ({ ...prev, lyrics: lyricsResult }));
-          updatePipelineStep('lyrics', 'done', 'Using your chosen audition lyrics unchanged');
+          updatePipelineStep('lyrics', 'done', 'Using the lyrics you supplied');
         } else if (!freshGeneration && outputs.lyrics) {
           lyricsResult = outputs.lyrics;
           updatePipelineStep('lyrics', 'done');
@@ -4579,7 +4580,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     expandSection('lyrics');
     expandSection('vocalEngine');
     if (!auth?.currentUser) { toast.error('Please sign in to generate vocals'); return false; }
-    const lyricsText = (typeof directInput === 'string' ? directInput : null) || outputsRef.current.lyrics || outputs.lyrics;
+    const manualLyrics = outputFormat === 'music' ? personalLyricsExcerpt.trim() : '';
+    const lyricsText = (typeof directInput === 'string' ? directInput : null) || manualLyrics || outputsRef.current.lyrics || outputs.lyrics;
+    const vocalLyricsExcerpt = manualLyrics && lyricsText === manualLyrics ? manualLyrics : generatedVocalExcerpt(lyricsText);
     const selection = resolvePersonalVoiceSelection({ voiceSource, voiceStyle, readiness: personalVoiceStatus });
     if (selection.blocked) {
       setShowAssets(true);
@@ -4596,7 +4599,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         rapStyle, genre: genre || style.toLowerCase().split('/')[0].trim(), language,
         duration: (shortVoiceSong ? duration : actualBeatDurationRef.current || duration) || 120, bpm: projectBpm,
         quality: vocalQuality, outputFormat, musicalDirection: outputsRef.current.audio || outputs.audio || songIdea,
-        mood, songStructure, personalLyricsExcerpt, personalReferenceId, shortVoiceSong,
+        mood, songStructure, personalLyricsExcerpt: vocalLyricsExcerpt, personalReferenceId, shortVoiceSong,
         speakerUrl: voiceSampleUrl, elevenLabsVoiceId: clonedVoiceId || elevenLabsVoiceId,
         referenceSongUrl: selection.voiceSource === 'studio' ? referenceSongUrl || null : null,
         songReferences: songReferences.map(ref => ({ ...(ref.assetId ? { assetId: ref.assetId } : {}), url: ref.url })),
@@ -4637,7 +4640,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       setOutputs(prev => ({ ...prev, vocals: request.prompt }));
       const vocalAsset = vocalTakeAsset(data, { id: `vocal-${replacement.performance?.id || crypto.randomUUID()}`,
         content: request.prompt, settings: { ...request, voiceSource: selection.voiceSource,
-          voiceStyle: selection.voiceStyle, personalLyricsExcerpt, shortVoiceSong } });
+          voiceStyle: selection.voiceStyle,
+          personalLyricsExcerpt: selection.voiceSource === 'personal' && !shortVoiceSong ? request.prompt : personalLyricsExcerpt,
+          shortVoiceSong } });
       generatedVocalAssetRef.current = vocalAsset;
       let saved = data.isDurable !== false;
       if (!saved) lastAudioErrorRef.current = 'The vocal was created but could not be saved to cloud storage. Download it before closing.';
@@ -6731,11 +6736,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     : 'Choose the generators you want to use below.';
   const needsSongVoice = outputFormat === 'music' && voiceSource === 'personal' && !personalVoiceStatus.available;
   const quickSongNeedsVoice = needsSongVoice && quickOutcome !== 'song-draft';
-  const quickSongNeedsLyrics = outputFormat === 'music' && voiceSource === 'personal' && !needsSongVoice && !shortVoiceSong
-    && quickOutcome !== 'song-draft' && (!personalLyricsExcerpt.trim() || personalLyricsExcerpt.trim().length > 400);
-  const quickCreateDisabled = isGenerating || (!quickSongNeedsVoice && !quickSongNeedsLyrics && !songIdea.trim());
-  const hasVocalLyrics = Boolean((outputFormat === 'music' && voiceSource === 'personal' && !shortVoiceSong
-    ? personalLyricsExcerpt : outputs.lyrics)?.trim());
+  const quickCreateDisabled = isGenerating || (!quickSongNeedsVoice && !songIdea.trim());
+  const hasVocalLyrics = Boolean((personalLyricsExcerpt || outputs.lyrics)?.trim());
   const vocalOnlyAction = Boolean((existingProject?.id || newProductionProjectIdRef.current)
     && (voiceSource === 'personal' && !shortVoiceSong ? mediaUrls.audio : outputs.lyrics?.trim()));
   const voiceAction = auth.currentUser && !songVocalUrl ? {
@@ -6998,13 +7000,21 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               create: () => handleGenerateVocals(null, { alternate: true }),
               retrySave: () => saveAlternateVocal(unsavedAlternateVocal),
             } : null}
-            onLibraryChange={setSingingLibrary} lyricsExcerpt={personalLyricsExcerpt} onLyricsExcerptChange={setPersonalLyricsExcerpt} />}
+            onLibraryChange={setSingingLibrary} />}
 
         <section className="studio-arrangement-card" aria-labelledby="studio-arrangement-heading">
           <header>
             <h2 id="studio-arrangement-heading">{outputFormat === 'music' ? 'Arrange and create' : 'Set up your project'}</h2>
             <p>{outputFormat === 'music' ? 'Describe the song, choose the genre and outputs, then start generation.' : 'Enter your brief and choose the outputs you want to create.'}</p>
           </header>
+          {outputFormat === 'music' && <details className="studio-own-lyrics">
+            <summary>{personalLyricsExcerpt.trim() ? 'Using your lyrics' : 'Use my own lyrics (optional)'}</summary>
+            <label>Your lyrics
+              <textarea value={personalLyricsExcerpt} onChange={event => setPersonalLyricsExcerpt(event.target.value)} rows={4}
+                aria-describedby="studio-own-lyrics-hint" disabled={isGenerating} />
+            </label>
+            <p id="studio-own-lyrics-hint">Leave blank for Studio to write the lyrics from your brief. {voiceSource === 'personal' && !shortVoiceSong && 'Short vocal takes support up to 400 characters.'}</p>
+          </details>}
           {quickMode ? (
             /* ═══════ QUICK CREATE MODE ═══════ */
             <div className="quick-song-form">
@@ -7070,13 +7080,12 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               >
                 <option value="song" style={{ background: "var(--studio-surface, #fbf8f1)" }}>Song — vocals + beat</option>
                 <option value="song-draft" style={{ background: "var(--studio-surface, #fbf8f1)" }}>Lyrics + beat only</option>
-                <option value="full-package" style={{ background: "var(--studio-surface, #fbf8f1)" }}>Full package</option>
+                <option value="full-package" style={{ background: "var(--studio-surface, #fbf8f1)" }}>Full package · song, cover & video</option>
               </select>
               <button
                 className="quick-create-submit studio-primary-action"
                 onClick={() => {
                   if (quickSongNeedsVoice) openSongVoiceSettings();
-                  else if (quickSongNeedsLyrics) document.getElementById('personal-vocal-lyrics')?.focus();
                   else startQuickCreate();
                 }}
                 disabled={quickCreateDisabled}
@@ -7109,22 +7118,22 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   <>
                     <Sparkles size={18} />
                     <span>{quickSongNeedsVoice ? 'Set up my voice'
-                      : quickSongNeedsLyrics ? 'Add lyrics for my vocal'
                       : quickOutcome === 'song-draft' ? 'Create Draft'
                       : shortVoiceSong ? (quickOutcome === 'full-package' ? 'Create package in my voice' : 'Create song in my voice')
-                      : voiceSource === 'personal' ? (quickOutcome === 'full-package' ? 'Create package with vocal take' : 'Create vocal take')
+                      : voiceSource === 'personal' && quickOutcome !== 'full-package' ? 'Create song with short vocal'
                       : quickOutcome === 'full-package' ? (creatorMode === 'creator' ? 'Create Full Project' : 'Create Full Package') : 'Create Song'}</span>
                   </>
                 )}
               </button>
               <p className="quick-song-explanation">
+                {quickOutcome === 'full-package' && 'Creates lyrics, vocals, a beat, cover art, and a music video. The selected steps use Studio credits. '}
                 Lyrics: {quickBriefSettings.language || language}{quickBriefSettings.language ? ' (from your brief)' : ''}.{' '}
                 {quickOutcome !== 'song-draft' && voiceSource !== 'personal' && <>Target: approximately {quickBriefSettings.duration || GENRE_PRESETS[quickGenre]?.duration || duration} seconds; performance length may vary.{' '}</>}
                 {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre)?.hint && <>
                   {LATIN_SONG_GENRES.find(({ label }) => label === quickGenre).hint} Tempo and lyric language are adjustable in Advanced.{' '}
                 </>}
-                {shortVoiceSong ? 'Your voice sample guides the sung or rapped performance and its matching music.' : voiceSource === 'personal'
-                  ? 'My voice creates a short musical take of up to about a minute.'
+                {shortVoiceSong ? 'Studio uses your sample for the sung or rapped performance.' : voiceSource === 'personal'
+                  ? 'Your current voice mode supports a short sung or rapped take. Studio writes it from your brief unless you supply lyrics.'
                   : 'The studio performer creates a vocal with matching music. Choose your performer under Vocals.'}
               </p>
             </div>

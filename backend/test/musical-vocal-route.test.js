@@ -117,6 +117,19 @@ test('My Voice pilot returns the converted lead and never returns a guide as the
   assert.deepEqual(failure.events, ['converter-preflight', 'performance', 'separation', 'conversion']);
 });
 
+test('an approved earlier sample can drive a full song only with converter access', async () => {
+  const body = { isPersonalVoice: true, personalReferenceId: 'approved', personalSong: true,
+    prompt: 'An original line for my song.\n'.repeat(25) };
+  const success = await request(body, false, { personal: true, env: pilotEnv });
+  assert.equal(success.status, 200, JSON.stringify(success.result));
+  assert.equal(success.result.vocalUrl, 'https://example.test/converted.wav');
+  assert.equal(success.inputs.at(-1).voice_sample, 'https://example.test/approved.wav');
+  const denied = await request(body, false, { personal: true, env: { ...pilotEnv, STUDIO_SHORT_VOICE_PILOT_UIDS: 'another-account' } });
+  assert.equal(denied.status, 503);
+  assert.equal(denied.refunds, 1);
+  assert.deepEqual(denied.models, []);
+});
+
 test('missing singing configuration refunds without invoking legacy singing or speech fallbacks', async () => {
   const response = await request({}, false, { env: { SUNO_API_KEY: 'legacy-test-only', ELEVENLABS_API_KEY: 'speech-test-only' } });
   assert.equal(response.status, 503);

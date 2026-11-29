@@ -73,7 +73,7 @@ test('unavailable saved voice offers an explicit Studio voice recovery path', ()
 test('a missing personal voice never clears the profile or silently substitutes a studio singer', () => {
   assert.doesNotMatch(source, /voice-studio-auto-recovery|Saved voice is unavailable\. Studio voice selected/);
   assert.match(source, /personalVoiceStatus = outputFormat === 'music' \? singingVoiceReadiness/);
-  assert.match(source, /mood, songStructure, personalLyricsExcerpt, personalReferenceId/);
+  assert.match(source, /mood, songStructure, personalLyricsExcerpt: vocalLyricsExcerpt, personalReferenceId/);
 });
 
 test('actual clone guard requires explicit consent even when invoked outside its disabled button', async () => {

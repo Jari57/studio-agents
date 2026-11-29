@@ -32,6 +32,7 @@ test('a short spoken reference uses full song lyrics without exposing the sample
   assert.equal(payload.speakerUrl, null);
   assert.equal(payload.preferredProvider, null);
   assert.equal('shortVoiceSong' in payload, false);
+  assert.equal(payload.personalSong, true);
 });
 
 test('personal identity requires its approved reference and explicit excerpt', () => {

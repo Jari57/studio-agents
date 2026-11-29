@@ -5330,7 +5330,9 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
     // may alter cost or fidelity, but it must never downgrade a musical request
     // into ElevenLabs/Bark/Gemini speech.
     const strictMusicalQuality = requiresMusicalPerformance;
-    const shortVoiceSong = preparedPersonalVoice?.sourceKind === 'short-voice';
+    const shortVoiceSong = Boolean(preparedPersonalVoice && (
+      preparedPersonalVoice.sourceKind === 'short-voice' || req.body.personalSong === true
+    ));
     const conversionModel = shortVoiceSong ? shortVoiceModelFor(req.user?.uid) : null;
     if (shortVoiceSong && !conversionModel) {
       await refundCredits(req, 'short voice converter unavailable');

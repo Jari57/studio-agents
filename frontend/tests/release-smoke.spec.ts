@@ -186,7 +186,8 @@ test.describe('release smoke checks', () => {
       await vocals.getByLabel(/I listened/).check();
       await vocals.getByRole('button', { name: 'Save and use sample' }).click();
       await expect.poll(() => actions).toEqual(['GET /api/v2/singing-references', 'POST /api/v2/singing-references/pending/approve']);
-      await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
+      await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
+      await expect(vocals.getByLabel('Lyrics for this take')).toHaveCount(0);
       await vocals.getByRole('button', { name: 'Add a new sample' }).click();
       if (browserName === 'chromium' && shortVoiceSongs) {
         await vocals.getByRole('button', { name: 'Record voice sample' }).click();
@@ -210,11 +211,11 @@ test.describe('release smoke checks', () => {
         await expect.poll(() => recording.evaluate((audio: HTMLAudioElement) => audio.readyState)).toBeGreaterThan(0);
         await expect(vocals.getByText(/couldn’t check the sound automatically/)).toBeVisible();
         await vocals.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
+        await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
         await vocals.getByRole('button', { name: 'Add a new sample' }).click();
       }
       await vocals.getByRole('button', { name: 'Back to saved samples' }).click();
-      await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
+      await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
       expect(actions).toHaveLength(2);
       await vocals.getByRole('button', { name: 'Add a new sample' }).click();
       await expect(vocals.getByRole('button', { name: 'Upload audio' })).toBeVisible();
