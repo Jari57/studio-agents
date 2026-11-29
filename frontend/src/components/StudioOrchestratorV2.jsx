@@ -20,14 +20,14 @@ import {
 } from '../services/productionJobs';
 import StudioOutputActions from './StudioOutputActions';
 import './StudioOrchestratorTheme.css';
-import { productionJobMatchesProject } from '../utils/productionRecovery.mjs';
+import { packageSoundtrack, productionJobMatchesProject, recoveredProductionSummary, restoreProductionSteps } from '../utils/productionRecovery.mjs';
 import { quickProductionPlan, quickBriefPreferences, songLyricStructure, generatedVocalExcerpt, musicalStageLabel, songDirectionBrief, recoveryOfferVisible, quickSongJourney } from '../utils/quickSongFlow.mjs';
 import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics } from '../utils/songwriting.mjs';
 import { LATIN_SONG_GENRES, LATIN_GENRE_PRESETS, detectLatinGenre } from '../utils/latinGenres.mjs';
 import { collectProjectExport, downloadVerifiedMedia } from '../utils/projectExport.mjs';
 import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, replacedSongSource } from '../utils/songSession.mjs';
 import { accountStorage, accountRequestHeaders } from '../utils/accountStorage.mjs';
-import { vocalGenerationRequest, requestVocalGeneration, vocalTakeAsset, projectWithVocalTake, projectWithCurrentVocal, projectWithAlternateVocal } from '../utils/vocalGeneration.mjs';
+import { vocalGenerationRequest, requestVocalGeneration, requestPackageVocal, vocalTakeAsset, projectWithVocalTake, projectWithCurrentVocal, projectWithAlternateVocal } from '../utils/vocalGeneration.mjs';
 import { productionScope, productionPrerequisiteError, unfinishedProductionSteps, mergeCurrentMedia, artworkRequestPrompt, artworkDirectionRequest, confirmProjectSave as confirmCloudProjectSave, currentRunLyrics, TEXT_PROVIDER_PAUSE } from '../utils/productionIntegrity.mjs';
 import { restoreProductionConfig, withProductionConfig, mergeProductionAssets } from '../utils/productionProjectConfig.mjs';
 import { generationFailureMessage } from '../utils/generationErrors.mjs';
@@ -2244,9 +2244,11 @@ export default function StudioOrchestratorV2({
   projects = [],
   onSwitchProject = null,
   userPlan = 'Free',
-  creatorMode = 'artist',
+  creatorMode: studioCreatorMode = 'artist',
   vocalEntry = null,
 }) {
+  const [recoveredCreatorMode, setRecoveredCreatorMode] = useState(null);
+  const creatorMode = recoveredCreatorMode || studioCreatorMode;
   const [storageOwner] = useState(() => auth?.currentUser?.uid || null);
   const localStorage = useMemo(() => accountStorage(window.localStorage, storageOwner, () => auth?.currentUser?.uid), [storageOwner]);
   const currentMode = getCreatorMode(creatorMode);
@@ -2400,7 +2402,7 @@ export default function StudioOrchestratorV2({
   const [recoveredProductionJob, setRecoveredProductionJob] = useState(null);
   const productionRunStartedRef = useRef(false);
   const [isRecoveringProduction, setIsRecoveringProduction] = useState(false);
-  const [mixFailed, setMixFailed] = useState(false); // True when /api/create-final-mix returned an error
+  const recoverySummary = recoveredProductionSummary(recoveredProductionJob?.steps);
   const [voiceSampleUrl, setVoiceSampleUrl] = useState(null); // URL of uploaded voice sample for cloning
   const [libraryVoiceSampleUrl, setLibraryVoiceSampleUrl] = useState(null);
   const [elevenLabsVoiceId, setElevenLabsVoiceId] = useState(localStorage.getItem('studio_elevenlabs_voice_id') || '');
@@ -2462,11 +2464,13 @@ export default function StudioOrchestratorV2({
   const pipelineStepsRef = useRef([]); // Ref mirror so finally-block reads latest pipeline steps
   const pipelineSessionIdRef = useRef(null);
   const productionJobIdRef = useRef(null);
+  const productionVideoJobRef = useRef(null);
   const productionRunKeyRef = useRef(null);
   const productionJobRevisionRef = useRef(0);
   const productionJobCheckpointRef = useRef(null);
   const productionRecoveryCheckedRef = useRef(false);
   const lastAudioErrorRef = useRef(''); // Persist provider failures after transient toasts disappear
+  const lastArtworkErrorRef = useRef('');
   const mountedRef = useRef(true); // Track mount state to prevent state updates after unmount
   const recognitionRef = useRef(null);
   const vocalAudioRef = useRef(null);
@@ -2695,6 +2699,7 @@ export default function StudioOrchestratorV2({
     // Reset all generation state on project switch
     productionRecoveryCheckedRef.current = false;
     productionJobIdRef.current = null;
+    productionVideoJobRef.current = null;
     productionRunKeyRef.current = null;
     productionJobRevisionRef.current = 0;
     newProductionProjectIdRef.current = null;
@@ -3206,16 +3211,18 @@ export default function StudioOrchestratorV2({
   const checkpointCurrentProduction = useCallback(async (overrides = {}) => {
     const jobId = productionJobIdRef.current;
     if (!jobId) return null;
+    const revision = ++productionJobRevisionRef.current;
     try {
       const headers = await getHeaders();
       if (!headers.Authorization) return null;
       const payload = {
         ...overrides,
-        revision: ++productionJobRevisionRef.current,
+        revision,
         steps: overrides.steps || pipelineStepsRef.current,
         snapshot: {
           outputs: outputsRef.current,
-          mediaUrls: mediaUrlsRef.current
+          mediaUrls: mediaUrlsRef.current,
+          videoJobId: productionVideoJobRef.current
         }
       };
       const result = await checkpointProductionJob(headers, jobId, payload);
@@ -3234,6 +3241,7 @@ export default function StudioOrchestratorV2({
     if (!isOpen) {
       productionRecoveryCheckedRef.current = false;
       productionRunStartedRef.current = false;
+      setRecoveredCreatorMode(null);
     }
   }, [isOpen]);
 
@@ -3253,7 +3261,7 @@ export default function StudioOrchestratorV2({
         const { job } = await fetchActiveProductionJob(headers);
         if (cancelled || productionRunStartedRef.current || !productionJobMatchesProject(job, existingProject?.id)) return;
 
-        const recoverableSteps = (job.steps || []).map((step) => (
+        const recoverableSteps = restoreProductionSteps(job.steps, job.snapshot?.mediaUrls).map((step) => (
           step.status === 'active'
             ? {
                 ...step,
@@ -3294,7 +3302,9 @@ export default function StudioOrchestratorV2({
   const resumeRecoveredProduction = useCallback(() => {
     const job = recoveredProductionJob;
     if (!productionJobMatchesProject(job, existingProject?.id) || isGenerating) return;
+    const sameOpenRun = productionJobIdRef.current === job.id && productionRunStartedRef.current;
     productionJobIdRef.current = job.id;
+    productionVideoJobRef.current = job.snapshot?.videoJobId || null;
     productionRunKeyRef.current = job.idempotencyKey;
     productionJobRevisionRef.current = Math.max(
       productionJobRevisionRef.current,
@@ -3302,13 +3312,16 @@ export default function StudioOrchestratorV2({
       (Number(job.revision) || 0) + 1
     );
     // Hydrate the checkpointed run now that the user explicitly chose to resume.
-    outputsRef.current = { ...outputsRef.current, ...(job.snapshot?.outputs || {}) };
-    mediaUrlsRef.current = { ...mediaUrlsRef.current, ...(job.snapshot?.mediaUrls || {}) };
+    if (!sameOpenRun) {
+      outputsRef.current = { ...(job.snapshot?.outputs || {}) };
+      mediaUrlsRef.current = { ...(job.snapshot?.mediaUrls || {}) };
+    }
     pipelineStepsRef.current = job.steps;
     setOutputs(outputsRef.current);
     setMediaUrls(mediaUrlsRef.current);
     setPipelineSteps(job.steps);
     setSongIdea(job.prompt || '');
+    setRecoveredCreatorMode(job.creatorMode === 'creator' ? 'creator' : 'artist');
     if (job.settings?.style) setStyle(job.settings.style);
     if (job.settings?.language) setLanguage(job.settings.language);
     if (job.settings?.duration) setDuration(job.settings.duration);
@@ -3316,7 +3329,14 @@ export default function StudioOrchestratorV2({
     if (job.settings?.mood) setMood(job.settings.mood);
     if (job.settings?.structure) setStructure(job.settings.structure);
     if (job.settings?.outputFormat) setOutputFormat(job.settings.outputFormat);
-    setRecoveredProductionJob(null);
+    if (job.settings?.model) setModel(job.settings.model);
+    if (job.settings?.songStructure) setSongStructure(job.settings.songStructure);
+    if (typeof job.settings?.userLyrics === 'string') setPersonalLyricsExcerpt(job.settings.userLyrics);
+    if (job.settings?.voiceSource) {
+      setVoiceSource(job.settings.voiceSource);
+      setVoiceStyle(job.settings.voiceStyle || (job.settings.voiceSource === 'personal' ? 'cloned' : 'singer'));
+      setPersonalReferenceId(job.settings.personalReferenceId || null);
+    }
     setTimeout(() => handleGenerateRef.current?.({
       agentSelection: job.agentSelection,
       includeVocals: job.settings?.includeVocals !== false,
@@ -3582,14 +3602,15 @@ export default function StudioOrchestratorV2({
     
     setIsGenerating(true);
     productionRunStartedRef.current = true;
+    if (!resumeJob) productionVideoJobRef.current = null;
     setRecoveredProductionJob(null);
-    setMixFailed(false); // Reset mix failure flag for this run
     toast.loading('Generating content...', { id: 'gen-all' });
 
     // Declare outside try so finally block can close it
     let eventSource = null;
     let textProviderBlocked = false;
     let invalidLyrics = false;
+    const pipelinePromises = { beatAudio: null, image: null, videoDescription: null };
 
     // Build pipeline steps based on active slots
     const steps = resumeJob?.steps?.length
@@ -3630,7 +3651,7 @@ export default function StudioOrchestratorV2({
           incrementAttempt: true,
           currentStep: steps.find((step) => step.status !== 'done')?.id || steps[0]?.id,
           steps,
-          snapshot: { outputs: outputsRef.current, mediaUrls: mediaUrlsRef.current }
+          snapshot: { outputs: outputsRef.current, mediaUrls: mediaUrlsRef.current, videoJobId: productionVideoJobRef.current }
         });
       } else if (headers.Authorization) {
         productionRunKeyRef.current = crypto.randomUUID();
@@ -3648,7 +3669,13 @@ export default function StudioOrchestratorV2({
             mood,
             structure,
             outputFormat,
-            includeVocals
+            includeVocals,
+            voiceSource,
+            voiceStyle,
+            personalReferenceId,
+            songStructure,
+            model,
+            userLyrics: suppliedLyrics
           },
           steps,
           snapshot: { outputs: outputsRef.current, mediaUrls: mediaUrlsRef.current }
@@ -3688,13 +3715,6 @@ export default function StudioOrchestratorV2({
                     model === 'Gemini 2.5 Flash Lite' ? 'gemini-2.5-flash-lite' : 'gemini-2.5-flash';
 
       // Track promises for pipeline sequencing (must be declared before generateForSlot uses it)
-      const pipelinePromises = { beatAudio: null, image: null, videoDescription: null };
-      const pauseForTextProvider = async () => {
-        // Preserve media already queued by successful parallel stages.
-        await Promise.allSettled([pipelinePromises.beatAudio, pipelinePromises.image]);
-        throw new Error(TEXT_PROVIDER_PAUSE);
-      };
-
       // Helper to generate a single slot (used for sequencing or parallel)
       const generateForSlot = async (slot, agentId, contextLyrics = '') => {
         const agent = AGENTS.find(a => a.id === agentId);
@@ -3800,16 +3820,13 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               }
               data.output = lyrics;
             }
-            setOutputs(prev => {
-              const NEW_OUTPUTS = { ...prev, [slot]: data.output };
-              outputsRef.current = NEW_OUTPUTS;
-              return NEW_OUTPUTS;
-            });
+            outputsRef.current = { ...outputsRef.current, [slot]: data.output };
+            setOutputs(outputsRef.current);
             setGeneratingSlots(prev => ({ ...prev, [slot]: false }));
             devLog(`[handleGenerate] ${slot} generated successfully`);
             // Track analytics event
             Analytics.contentGenerated(agentId, slot);
-            updatePipelineStep(stepId, 'done');
+            updatePipelineStep(stepId, slot === 'video' ? 'pending' : 'done');
             
             // Track media generation promises so we can sequence the pipeline
             if (slot === 'audio') {
@@ -3839,7 +3856,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   updatePipelineStep(
                     'image',
                     imageCreated ? 'done' : 'error',
-                    imageCreated ? '' : 'Album artwork was not created. Retry from the open artwork card.'
+                    imageCreated ? '' : lastArtworkErrorRef.current || 'Album artwork was not created.'
                   );
                 })
                 .catch((err) => {
@@ -3921,7 +3938,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         }
       }
       
-      if (textProviderBlocked) await pauseForTextProvider();
+      if (textProviderBlocked) throw new Error(TEXT_PROVIDER_PAUSE);
       if (invalidLyrics) throw new Error(LYRIC_FORMAT_ERROR);
 
       // Skip slots that already have generated output + media (only for incremental runs, not fresh)
@@ -3970,7 +3987,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         } else {
           updatePipelineStep('image', 'active');
           pipelinePromises.image = handleGenerateImage(outputs.visual, { brief: songIdea, lyrics: outputs.lyrics || '', video: outputs.video || '' })
-            .then((generated) => updatePipelineStep('image', generated ? 'done' : 'error'))
+            .then((generated) => updatePipelineStep('image', generated ? 'done' : 'error', generated ? '' : lastArtworkErrorRef.current))
             .catch((error) => updatePipelineStep('image', 'error', error?.message || 'Album artwork was not created.'));
         }
       }
@@ -3990,7 +4007,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
       // Run audio + visual in parallel (tolerant — one failure doesn't kill the other)
       const parallelResults = await Promise.allSettled(parallelToGenerate.map(([slot, agentId]) => generateForSlot(slot, agentId, lyricsResult)));
-      if (textProviderBlocked) await pauseForTextProvider();
+      if (textProviderBlocked) throw new Error(TEXT_PROVIDER_PAUSE);
       const failedSlots = parallelResults
         .map((r, i) => r.status === 'rejected' ? parallelToGenerate[i][0] : null)
         .filter(Boolean);
@@ -4006,7 +4023,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           ? `${lyricsResult}\n\nVISUAL IDENTITY (album cover & video MUST match this look):\n${visualDesc.substring(0, 600)}`
           : (visualDesc ? `VISUAL IDENTITY (album cover & video MUST match this look):\n${visualDesc.substring(0, 600)}` : '');
         await generateForSlot(videoSlot[0], videoSlot[1], videoContext);
-        if (textProviderBlocked) await pauseForTextProvider();
+        if (textProviderBlocked) throw new Error(TEXT_PROVIDER_PAUSE);
       }
 
       // ═══════════════════════════════════════════════════════════
@@ -4029,12 +4046,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       const alreadyHasVocals = !!(mediaUrlsRef.current.vocals || mediaUrlsRef.current.lyricsVocal);
       const pipelineBeatReady = !!mediaUrlsRef.current.audio;
       if (requestedScope.vocals && !alreadyHasVocals && !String(lyricsForVocals || '').trim()) {
-        updatePipelineStep('vocals', 'error', 'Lyrics did not finish. Finish the lyrics before generating a vocal.');
+        devLog('[Pipeline] Vocals waiting for lyrics');
       } else if (requestedScope.finalMix && lyricsForVocals && !pipelineBeatReady && !coherentSongRun) {
         // Keep dependent generation honest: an unaligned vocal take is not a
         // successful Full Package result. Preserve the lyrics/artwork and let
         // the user retry the failed beat before spending on dependent stages.
-        updatePipelineStep('vocals', 'error', 'Waiting for the beat. Retry Beat Audio, then generate vocals.');
         devWarn('[Pipeline] Skipping vocals because the beat prerequisite is unavailable');
       } else if (requestedScope.vocals && lyricsForVocals && (freshGeneration || !alreadyHasVocals)) {
         devLog('[Pipeline] Starting vocal generation with beat URL for mixing');
@@ -4066,9 +4082,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           updatePipelineStep('final', mediaUrlsRef.current.mixedAudio ? 'done' : 'error');
           devLog('[Pipeline] Final mix (vocal+beat) created via separate endpoint');
         } catch (mixErr) {
-          devWarn('[Pipeline] Final mix failed, video will use beat only:', mixErr);
-          updatePipelineStep('final', 'error');
-          toast.error('Final mix failed. Continuing with beat-only video.', { id: 'orch-final-mix-fail' });
+          devWarn('[Pipeline] Final mix failed:', mixErr);
+          updatePipelineStep('final', 'error', 'The final mix could not finish. Retry the mix before rendering the music video.');
         }
       } else if (requestedScope.finalMix && mediaUrlsRef.current.mixedAudio) {
         updatePipelineStep('final', 'done');
@@ -4080,39 +4095,28 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         await pipelinePromises.image;
       }
 
-      // Generate video LAST — uses mixedAudio (vocal+beat) when available, falls back to beat only
-      // Use ref for latest state (closure mediaUrls may be stale after async ops)
+      // A vocal package must use its completed song as the video soundtrack.
+      const soundtrack = packageSoundtrack(mediaUrlsRef.current, requestedScope.finalMix);
       if (pipelinePromises.videoDescription && !mediaUrlsRef.current.video) {
-        if (!mediaUrlsRef.current.audio) {
-          updatePipelineStep('video', 'error', 'Waiting for the beat. Retry Beat Audio before generating video.');
-          devWarn('[Pipeline] Skipping video because the beat prerequisite is unavailable');
-        } else {
-        if (mixFailed) {
-          toast('Generating video with beat-only audio — mix creation failed', { icon: '⚠️', duration: 5000 });
-        }
-        devLog('[Pipeline] Starting video generation with mixed audio:', !!mediaUrlsRef.current.mixedAudio);
-        updatePipelineStep('video', 'active');
-        await handleGenerateVideo(pipelinePromises.videoDescription);
-        const videoCreated = !!mediaUrlsRef.current.video;
-        updatePipelineStep(
-          'video',
-          videoCreated ? 'done' : 'error',
-          videoCreated ? '' : 'Video was not created. Review the open video card and retry.'
-        );
+        if (soundtrack) {
+          updatePipelineStep('video', 'active');
+          const videoResult = await handleGenerateVideo(pipelinePromises.videoDescription, { packageAudio: soundtrack });
+          updatePipelineStep('video', videoResult?.ok ? 'done' : 'error',
+            videoResult?.error || (videoResult?.ok ? '' : 'Video was not created. Review the video card and retry.'));
+          if (videoResult?.ok && requestedScope.mux) updatePipelineStep('mux', 'done');
+        } else if (requestedScope.finalMix && hasBeat && hasVocals) {
+          updatePipelineStep('final', 'error', 'The final mix could not finish. Retry the mix before rendering the music video.');
         }
       }
 
       // AUTO-MUX: Combine video with mixed audio (vocal+beat) to produce final video with full soundtrack
       // Read from ref to get latest state (closure mediaUrls may be stale after async ops)
       const muxVideoUrl = mediaUrlsRef.current.video;
-      const muxAudioUrl = mediaUrlsRef.current.mixedAudio || mediaUrlsRef.current.audio;
-      if (requestedScope.mux && muxVideoUrl && muxAudioUrl) {
+      const muxStillNeeded = pipelineStepsRef.current.some(step => step.id === 'mux' && step.status !== 'done');
+      if (requestedScope.mux && muxStillNeeded && muxVideoUrl && soundtrack) {
         updatePipelineStep('mux', 'active');
-        const muxSuccess = await autoMuxVideoWithAudio(muxVideoUrl, muxAudioUrl, headers);
+        const muxSuccess = await autoMuxVideoWithAudio(muxVideoUrl, soundtrack, headers);
         updatePipelineStep('mux', muxSuccess ? 'done' : 'error');
-      } else if (requestedScope.mux && muxVideoUrl) {
-        // Video exists but no audio to mux — skip
-        updatePipelineStep('mux', 'done');
       }
       
       toast.dismiss('gen-all');
@@ -4126,14 +4130,17 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       }
       const failedSteps = unfinishedProductionSteps(pipelineStepsRef.current);
       if (failedSteps.length > 0) {
-        await checkpointCurrentProduction({
+        const pausedJob = await checkpointCurrentProduction({
           status: 'needs_attention',
           currentStep: failedSteps[0].id,
           steps: pipelineStepsRef.current,
-          lastError: failedSteps.map((step) => `${step.label}: ${step.errorMessage || 'failed'}`).join('; ')
+          lastError: failedSteps.filter(step => step.status === 'error')
+            .map(step => `${step.label}: ${step.errorMessage || 'did not finish'}`).join('; ')
         });
+        if (pausedJob) setRecoveredProductionJob(pausedJob);
         toast(
-          `${failedSteps.length} asset${failedSteps.length === 1 ? '' : 's'} still need attention. Keep this session open until cloud save is confirmed; use the recovery action below.`,
+          pausedJob ? 'Production paused. Review the failed stages and resume when ready.'
+            : 'Production paused. Cloud save is unconfirmed. Keep this session open.',
           { id: 'orch-partial-complete', icon: '⚠️', duration: 8000 }
         );
       } else {
@@ -4150,15 +4157,14 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       
     } catch (err) {
       console.error('Generation error:', err);
+      await Promise.allSettled([pipelinePromises.beatAudio, pipelinePromises.image]);
       const pausedJob = await checkpointCurrentProduction({
         status: 'needs_attention',
         steps: pipelineStepsRef.current,
         lastError: err.message || 'The production pipeline stopped unexpectedly.'
       });
-      if (textProviderBlocked) {
-        if (pausedJob) setRecoveredProductionJob(pausedJob);
-        return;
-      }
+      if (pausedJob) setRecoveredProductionJob(pausedJob);
+      if (textProviderBlocked) return;
       toast.error(
         <div>
           <strong>Generation failed</strong>
@@ -4630,7 +4636,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       // An explicit new take/retry is a new purchase attempt; resumable pipeline
       // submissions retain their checkpoint key for duplicate-submit protection.
       if (!useCheckpointKey) headers['Idempotency-Key'] = `vocal-take-${crypto.randomUUID()}`;
-      const data = await requestVocalGeneration(BACKEND_URL, { request, headers });
+      const data = useCheckpointKey && productionJobIdRef.current
+        ? await requestPackageVocal(BACKEND_URL, { jobId: productionJobIdRef.current, request, headers })
+        : await requestVocalGeneration(BACKEND_URL, { request, headers });
       if (!mountedRef.current || auth.currentUser?.uid !== storageOwner || activeVocalProjectRef.current !== requestedProjectId) return false;
       if (alternate) {
         if (data.isDurable === false || !data.instrumentalUrl || !data.mixedAudioUrl) {
@@ -5295,6 +5303,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
   const handleGenerateImage = async (directInput = null, runContext = null) => {
     // PREVENT DUPLICATE CALLS
     if (generatingMedia.image) return false;
+    lastArtworkErrorRef.current = '';
 
     // Use directInput (only if string), outputsRef, or current outputs (fallback)
     const visualPromptText = (typeof directInput === 'string' ? directInput : null) || outputsRef.current.visual || outputs.visual;
@@ -5338,7 +5347,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           positivePrompt: visualPrompt,
           referenceImage: visualDnaUrl
         }),
-        signal: createTimeoutSignal(60000)
+        signal: createTimeoutSignal(150000)
       });
       
       let data;
@@ -5414,9 +5423,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     } catch (err) {
       console.error('[Orchestrator] Image generation error:', err);
       setIsSaved(false);
-      toast.error(err.name === 'TimeoutError' || err.name === 'AbortError'
+      lastArtworkErrorRef.current = err.name === 'TimeoutError' || err.name === 'AbortError'
         ? 'Artwork has not been confirmed yet. Check the saved production before retrying; the provider may still be finishing.'
-        : err.message || 'Artwork generation failed. Your existing artwork is unchanged.', { id: 'gen-image', duration: 8000 });
+        : err.message || 'Artwork generation failed. Your existing artwork is unchanged.';
+      toast.error(lastArtworkErrorRef.current, { id: 'gen-image', duration: 8000 });
       return false;
     } finally {
       setGeneratingMedia(prev => ({ ...prev, image: false }));
@@ -5517,7 +5527,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     }
   };
 
-  const handleGenerateVideo = async (directInput = null) => {
+  const handleGenerateVideo = async (directInput = null, { packageAudio } = {}) => {
     // PREVENT DUPLICATE CALLS
     if (generatingMedia.video) return;
 
@@ -5526,7 +5536,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
     // Read from ref (not closure) to get the latest state after async pipeline ops
     const latestMedia = mediaUrlsRef.current || mediaUrls;
-    const audioSource = latestMedia.mixedAudio || latestMedia.audio;
+    const audioSource = packageAudio || latestMedia.mixedAudio || latestMedia.audio;
 
     if (!audioSource) {
       toast.error(productionPrerequisiteError({ video: true }), { id: 'gen-video', duration: 8000 });
@@ -5587,7 +5597,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         ? '/api/generate-synced-video'
         : '/api/generate-synced-video-test';
 
-      const response = await fetch(`${BACKEND_URL}${endpoint}`, {
+      const resumedVideoJob = packageAudio ? productionVideoJobRef.current : null;
+      const response = resumedVideoJob ? null : await fetch(`${BACKEND_URL}${endpoint}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
@@ -5603,8 +5614,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         signal: createTimeoutSignal(300000)
       });
 
-        if (!response.ok) {
+        if (response && !response.ok) {
           const errData = await response.json().catch(() => ({}));
+          if (packageAudio) return { ok: false, error: errData.details || errData.error || `Video request failed (${response.status}).` };
           devWarn('[Orchestrator] Synced video failed, falling back to Veo/Minimax', response.status);
           
           // ═══ FALLBACK: Try Veo/Minimax via /api/generate-video with beat audio ═══
@@ -5665,15 +5677,20 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           return;
         }
 
-        const data = await response.json();
+        const data = resumedVideoJob ? { jobId: resumedVideoJob } : await response.json();
 
         if (data.jobId) {
+          if (packageAudio && !resumedVideoJob) {
+            productionVideoJobRef.current = data.jobId;
+            await checkpointCurrentProduction({ status: 'running', currentStep: 'video' });
+          }
           // Long-form video queued — poll for completion
           devLog('[Orchestrator] Video job started:', data.jobId);
           toast.loading(`Music video rendering... 0%`, { id: 'gen-video', duration: 1200000 });
           const maxPolls = 120; // 120 × 10s = 20 min max
           let jobSuccess = false;
           let jobFinished = false;
+          let jobError = '';
           for (let i = 0; i < maxPolls; i++) {
             if (!mountedRef.current) break; // Component unmounted — stop polling
             await new Promise(r => setTimeout(r, 10000)); // Poll every 10s
@@ -5681,7 +5698,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               const statusRes = await fetch(`${BACKEND_URL}/api/video-job-status/${data.jobId}`, { headers });
               const statusData = await statusRes.json();
               if (!statusRes.ok || statusData.status === 'not_found') {
-                toast.error(statusData.message || 'Video job could not be recovered. Any charged credits were returned.', { id: 'gen-video' });
+                if (statusRes.status >= 500 || statusRes.status === 429) continue;
+                if (packageAudio && (statusRes.status === 404 || statusData.status === 'not_found')) productionVideoJobRef.current = null;
+                jobError = statusData.message || 'The video job could not be recovered.';
+                toast.error(jobError, { id: 'gen-video' });
                 jobFinished = true;
                 break;
               }
@@ -5690,17 +5710,12 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 setMusicVideoUrl(statusData.videoUrl);
                 setMediaUrls(prev => ({ ...prev, video: statusData.videoUrl }));
                 mediaUrlsRef.current = { ...mediaUrlsRef.current, video: statusData.videoUrl }; // Sync ref for pipeline reads
+                if (packageAudio) productionVideoJobRef.current = null;
                 setOutputs(prev => ({ ...prev, video: prev.video || 'Music video generated from beat sync pipeline' }));
                 setGenerationProviders(prev => ({ ...prev, video: 'synced-music-video' }));
-                toast.success(`Music video created! Syncing audio...`, { id: 'gen-video' });
+                toast.success('Music video with audio ready.', { id: 'gen-video' });
                 jobSuccess = true;
                 jobFinished = true;
-
-                // Auto-mux audio into the video so it's not silent
-                const muxAudio = (mediaUrlsRef.current || {}).mixedAudio || (mediaUrlsRef.current || {}).audio || finalAudioSource;
-                if (muxAudio) {
-                  await autoMuxVideoWithAudio(statusData.videoUrl, muxAudio, headers);
-                }
 
                 // Auto-sync to project
                 if (existingProject) {
@@ -5722,7 +5737,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 break;
               }
               if (statusData.status === 'failed') {
-                toast.error(statusData.error || 'Video generation failed', { id: 'gen-video' });
+                if (packageAudio) productionVideoJobRef.current = null;
+                jobError = statusData.error || 'Video generation failed';
+                toast.error(jobError, { id: 'gen-video' });
                 jobFinished = true;
                 break;
               }
@@ -5733,9 +5750,10 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             }
           }
           if (!jobSuccess && !jobFinished) {
-            toast.error('Video generation timed out — check back later', { id: 'gen-video' });
+            jobError = 'The video is not confirmed complete. Check the running render before retrying.';
+            toast.error(jobError, { id: 'gen-video' });
           }
-          return;
+          return { ok: jobSuccess, error: jobError };
         }
 
         if (data.videoUrl) {
@@ -5764,14 +5782,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             setIsSaved(true);
           }
 
-          // Auto-mux audio into the video so it's not silent
-          const muxAudio = (mediaUrlsRef.current || {}).mixedAudio || (mediaUrlsRef.current || {}).audio || finalAudioSource;
-          if (muxAudio) {
-            toast.loading('Syncing audio into video...', { id: 'gen-video' });
-            await autoMuxVideoWithAudio(data.videoUrl, muxAudio, headers);
-            toast.success('Music video with audio ready!', { id: 'gen-video' });
-          }
-
           // Auto-extract frame if no image
           if (!mediaUrlsRef.current.image) {
             try {
@@ -5782,10 +5792,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               devLog('[Orchestrator] Auto frame extraction failed:', e);
             }
           }
-          return;
+          return { ok: true };
         }
 
         // Synced video endpoint returned no usable content — fall back to Veo
+        if (packageAudio) return { ok: false, error: 'The synced video provider returned no playable video.' };
         devWarn('[Orchestrator] Synced video endpoint returned no usable output, falling back to Veo');
         toast.loading('Generating video clip (this takes ~2 min)...', { id: 'gen-video' });
         try {
@@ -5827,6 +5838,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     } catch (err) {
       console.error('[Orchestrator] Video generation error:', err);
       toast.error('Video generation failed', { id: 'gen-video' });
+      return { ok: false, error: 'The synced video request could not finish.' };
     } finally {
       setGeneratingMedia(prev => ({ ...prev, video: false }));
     }
@@ -5852,7 +5864,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     const hasBeat = !!currentMediaUrls.audio;
 
     if (!hasVocals || !hasBeat) {
-      setMixFailed(true);
       toast.error('A final master requires both a playable beat and playable vocals.');
       return;
     }
@@ -5915,7 +5926,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         } else {
           const err = await response.json().catch(() => ({}));
           devWarn('[FinalMix] Mixing failed; no master will be saved', err);
-          setMixFailed(true);
           const reason = err.reason || err.details;
           throw new Error(reason ? `${err.error || 'Mix failed'}: ${reason}` : (err.error || 'The mixer could not create a master.'));
         }
@@ -6007,7 +6017,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       return true;
     } catch (err) {
       console.error('Final mix error:', err);
-      setMixFailed(true);
       toast.error(err.message || 'Failed to create final mix', { id: 'final-mix' });
     } finally {
       setCreatingFinalMix(false);
@@ -7368,7 +7377,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           );
         })()}
 
-        {(isRecoveringProduction || recoveryOfferVisible(recoveredProductionJob, existingProject?.id, songIdea, productionRunStartedRef.current)) && !isGenerating && (
+        {(isRecoveringProduction || recoveryOfferVisible(recoveredProductionJob, existingProject?.id, songIdea,
+          productionRunStartedRef.current && recoveredProductionJob?.id !== productionJobIdRef.current)) && !isGenerating && (
           <div style={{
             background: "linear-gradient(135deg, var(--studio-surface, #fbf8f1), var(--studio-accent-soft, #f0ded2))",
             borderRadius: '14px',
@@ -7388,7 +7398,21 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               {recoveredProductionJob && (
                 <div style={{ marginTop: '5px', color: "var(--studio-muted, #646c64)", fontSize: '0.8rem', lineHeight: 1.45 }}>
                   {recoveredProductionJob.lastError === TEXT_PROVIDER_PAUSE && <div>{TEXT_PROVIDER_PAUSE}</div>}
-                  “{recoveredProductionJob.prompt}” was safely checkpointed. Completed assets will be reused; only unfinished stages will run again.
+                  <div>“{recoveredProductionJob.prompt}” · {recoverySummary.completed} complete · {recoverySummary.failures.length} need attention · {recoverySummary.waiting} waiting</div>
+                  {recoverySummary.failures.length > 0 && (
+                    <details>
+                      <summary>Review stage errors</summary>
+                      <ul>
+                        {recoverySummary.failures.map(step => (
+                          <li key={step.id}>{step.label} — {step.errorMessage || 'This stage did not finish.'}</li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+                  {recoveredProductionJob.snapshot?.videoJobId && <div>Studio will check the existing video render first.</div>}
+                  {recoveredProductionJob.settings?.includeVocals !== false && !recoveredProductionJob.settings?.voiceSource
+                    && !recoveredProductionJob.snapshot?.mediaUrls?.vocals && !recoveredProductionJob.snapshot?.mediaUrls?.lyricsVocal
+                    && <div>This older package has no saved voice selection. Review the voice selected above before resuming.</div>}
                 </div>
               )}
             </div>
@@ -7406,7 +7430,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                     cursor: 'pointer'
                   }}
                 >
-                  Resume production
+                  {recoveredProductionJob.settings?.includeVocals !== false && !recoveredProductionJob.settings?.voiceSource
+                    && !recoveredProductionJob.snapshot?.mediaUrls?.vocals && !recoveredProductionJob.snapshot?.mediaUrls?.lyricsVocal
+                    ? `Resume with ${voiceSource === 'personal' ? 'My Voice' : 'Studio performer'}` : 'Resume production'}
                 </button>
                 <button
                   onClick={discardRecoveredProduction}
@@ -7457,15 +7483,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               <div role="status" style={{ marginBottom: 12, fontSize: '0.85rem', lineHeight: 1.5 }}>
                 <p>{TEXT_PROVIDER_PAUSE}</p>
                 <p>Completed stages are kept. Any remaining stages are waiting.</p>
-                {recoveredProductionJob?.lastError === TEXT_PROVIDER_PAUSE && (
-                  <button type="button" onClick={resumeRecoveredProduction} style={{
-                    border: 0, borderRadius: 9, padding: '9px 14px',
-                    background: 'var(--studio-surface-alt, #e4e8dc)',
-                    color: 'var(--studio-ink, #202724)', fontWeight: 700, cursor: 'pointer'
-                  }}>
-                    Resume production
-                  </button>
-                )}
               </div>
             )}
             {pipelineSteps.map((step) => (
@@ -7505,7 +7522,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                     {((step.endTime - step.startTime) / 1000).toFixed(1)}s
                   </span>
                 )}
-                {step.status === 'error' && step.errorMessage !== TEXT_PROVIDER_PAUSE && ['beat-audio', 'vocals', 'image', 'video', 'mux', 'final'].includes(step.id)
+                {!recoveredProductionJob && step.status === 'error' && step.errorMessage !== TEXT_PROVIDER_PAUSE && ['beat-audio', 'vocals', 'image', 'video', 'mux', 'final'].includes(step.id)
                   && (step.id !== 'vocals' || ((mediaUrls.vocals || mediaUrls.lyricsVocal)
                     ? mediaDurabilityRef.current.vocals !== false : Boolean(outputs.lyrics?.trim()))) && (
                   <button

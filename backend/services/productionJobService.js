@@ -80,7 +80,13 @@ function sanitizeSettings(settings) {
     mood: boundedString(settings?.mood, 80),
     structure: boundedString(settings?.structure, 80),
     outputFormat: boundedString(settings?.outputFormat, 40, 'music'),
-    includeVocals: settings?.includeVocals !== false
+    includeVocals: settings?.includeVocals !== false,
+    voiceSource: ['personal', 'studio'].includes(settings?.voiceSource) ? settings.voiceSource : null,
+    voiceStyle: boundedString(settings?.voiceStyle, 50),
+    personalReferenceId: boundedString(settings?.personalReferenceId, 150) || null,
+    songStructure: boundedString(settings?.songStructure, 50),
+    model: boundedString(settings?.model, 80),
+    userLyrics: boundedString(settings?.userLyrics, 3500)
   };
 }
 
@@ -195,7 +201,8 @@ function createProductionJobService({ getDb, admin, logger = console }) {
         steps,
         snapshot: input.snapshot ? {
           outputs: sanitizeOutputs(input.snapshot.outputs),
-          mediaUrls: sanitizeMediaUrls(input.snapshot.mediaUrls)
+          mediaUrls: sanitizeMediaUrls(input.snapshot.mediaUrls),
+          videoJobId: /^video_\d+_[a-z0-9]+$/.test(input.snapshot.videoJobId || '') ? input.snapshot.videoJobId : null
         } : current.snapshot,
         lastError: boundedString(input.lastError, 1000),
         revision: requestedRevision,
@@ -249,7 +256,37 @@ function createProductionJobService({ getDb, admin, logger = console }) {
     return jobs[0] || null;
   }
 
-  return { create, update, getActive };
+  function vocalJobRef(userId, jobId) {
+    if (!/^prod_[a-f0-9]{32}$/.test(jobId || '')) return null;
+    return getDb()?.collection('users').doc(userId).collection('productionJobs').doc(jobId);
+  }
+
+  async function writeVocalReceipt(userId, jobId, receipt) {
+    const ref = vocalJobRef(userId, jobId);
+    if (!ref) return false;
+    return getDb().runTransaction(async transaction => {
+      const job = (await transaction.get(ref)).data();
+      if (!job || job.status === 'cancelled' || job.status === 'completed') return false;
+      const previous = job.vocalReceipt;
+      if (receipt.status === 'running') {
+        if (previous?.status === 'completed' || (previous?.status === 'running'
+            && Date.now() - previous.startedAt <= 15 * 60_000)) return false;
+      } else if (previous?.key !== receipt.key || previous.status !== 'running') return false;
+      transaction.update(ref, { vocalReceipt: receipt });
+      return true;
+    });
+  }
+
+  async function getVocalReceipt(userId, jobId) {
+    const ref = vocalJobRef(userId, jobId);
+    if (!ref) return null;
+    const job = (await ref.get()).data();
+    const receipt = job?.vocalReceipt;
+    if (!receipt || (receipt.status === 'running' && Date.now() - receipt.startedAt > 15 * 60_000)) return null;
+    return receipt;
+  }
+
+  return { create, update, getActive, writeVocalReceipt, getVocalReceipt };
 }
 
 module.exports = {

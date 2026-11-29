@@ -86,6 +86,36 @@ export async function requestVocalGeneration(backendUrl, { request, headers, sig
   return result;
 }
 
+export async function requestPackageVocal(backendUrl, { jobId, request, headers, fetchImpl = fetch,
+  delay = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  const endpoint = `${backendUrl}/api/production-jobs/${encodeURIComponent(jobId)}/vocal-result`;
+  const check = async () => {
+    const response = await fetchImpl(endpoint, { headers, signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) throw new Error('Studio could not check the existing package vocal safely. Try resuming when the connection returns.');
+    return response.json();
+  };
+  const waitForResult = async initial => {
+    let receipt = initial;
+    for (let attempt = 0; attempt < 18 && ['running', 'not_started'].includes(receipt.status); attempt++) {
+      await delay(5_000);
+      receipt = await check();
+    }
+    if (receipt.status === 'completed') return normalizeVocalResult(receipt.result);
+    throw new Error(receipt.status === 'failed'
+      ? 'The package vocal failed on the server. Resume production to try that stage again.'
+      : 'The vocal result is unconfirmed. Resume production to check the existing request.');
+  };
+  const previous = await check();
+  if (previous.status === 'completed') return normalizeVocalResult(previous.result);
+  if (previous.status === 'running') return waitForResult(previous);
+  try {
+    return await requestVocalGeneration(backendUrl, { request, headers, fetchImpl });
+  } catch (error) {
+    if (!(error instanceof TypeError) && !['AbortError', 'TimeoutError'].includes(error.name)) throw error;
+    return waitForResult(await check());
+  }
+}
+
 export function vocalTakeAsset(data, { id, title = 'Vocal performance', content = '', settings = {}, createdAt = new Date().toISOString() }) {
   const result = normalizeVocalResult(data);
   return { id, title, type: 'vocal', agent: 'Vocal Architect', content,

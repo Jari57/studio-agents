@@ -33,6 +33,30 @@ test('production job IDs are stable per user and idempotency key', () => {
   assert.match(first, /^prod_[a-f0-9]{32}$/);
 });
 
+test('a package vocal rejects duplicate submissions and exposes the result to the owning account only', async () => {
+  const jobId = jobIdFor('owner', 'package');
+  const jobs = new Map([['owner/' + jobId, { status: 'running' }]]);
+  const db = {
+    collection: () => ({ doc: uid => ({ collection: () => ({ doc: id => ({
+      key: uid + '/' + id,
+      get: async () => ({ data: () => jobs.get(uid + '/' + id) }),
+    }) }) }) }),
+    runTransaction: callback => callback({
+      get: ref => ref.get(),
+      update: (ref, patch) => Object.assign(jobs.get(ref.key), patch),
+    }),
+  };
+  const service = createProductionJobService({ getDb: () => db, admin: {} });
+  const running = { key: 'attempt-1', status: 'running', startedAt: Date.now() };
+  assert.equal(await service.writeVocalReceipt('owner', jobId, running), true);
+  assert.equal(await service.writeVocalReceipt('owner', jobId, { ...running, key: 'attempt-2' }), false);
+  assert.equal(await service.writeVocalReceipt('other', jobId, running), false);
+  const result = { audioUrl: 'https://example.test/voice.wav' };
+  assert.equal(await service.writeVocalReceipt('owner', jobId, { ...running, status: 'completed', result }), true);
+  assert.deepEqual((await service.getVocalReceipt('owner', jobId)).result, result);
+  assert.equal(await service.getVocalReceipt('other', jobId), null);
+});
+
 test('pipeline steps reject unknown and duplicate step IDs', () => {
   const steps = sanitizeSteps([
     { id: 'lyrics', label: 'Writing lyrics', status: 'done', startTime: 10, endTime: 20 },

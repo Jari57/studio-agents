@@ -6,7 +6,20 @@ import { isStaleChunkError, recoverSection } from '../src/utils/errorRecovery.mj
 import { saveProjectChoices } from '../src/utils/saveProjectChoices.mjs';
 import { producerRenderSignature, producerAudioLibrary, inferProducerRole, boundedProducerValue, producerSessionIssues } from '../src/utils/producerSession.mjs';
 import { projectWizardHint } from '../src/utils/projectWizard.mjs';
-import { productionJobMatchesProject } from '../src/utils/productionRecovery.mjs';
+import { packageSoundtrack, productionJobMatchesProject, recoveredProductionSummary, restoreProductionSteps } from '../src/utils/productionRecovery.mjs';
+
+test('a recovered storyboard is still waiting for video and a vocal package waits for a master', () => {
+  const steps = restoreProductionSteps([
+    { id: 'lyrics', status: 'done' }, { id: 'video', status: 'done' }, { id: 'vocals', status: 'error' },
+  ], { audio: 'beat' });
+  const summary = recoveredProductionSummary(steps);
+  assert.equal(summary.waiting, 1);
+  assert.equal(summary.completed, 1);
+  assert.deepEqual(summary.failures.map(step => step.id), ['vocals']);
+  assert.equal(packageSoundtrack({ audio: 'beat' }, true), null);
+  assert.equal(packageSoundtrack({ audio: 'beat' }, false), 'beat');
+  assert.equal(packageSoundtrack({ audio: 'beat', mixedAudio: 'master' }, true), 'master');
+});
 
 test('AI vocal selection never transmits a stored personal sample or clone ID', () => {
   const settings = { elevenLabsVoiceId: 'private-id', voiceSampleUrl: 'https://example.test/private.wav' };

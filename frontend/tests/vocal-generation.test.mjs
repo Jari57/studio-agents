@@ -2,6 +2,25 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { VOCAL_REQUEST_TIMEOUT_MS, vocalGenerationRequest, requestVocalGeneration, normalizeVocalResult, vocalTakeAsset, projectWithVocalTake, projectWithCurrentVocal, projectWithAlternateVocal } from '../src/utils/vocalGeneration.mjs';
+import { requestPackageVocal } from '../src/utils/vocalGeneration.mjs';
+
+test('a package recovers the server vocal after a dropped POST without a second generation', async () => {
+  const calls = [];
+  const statuses = ['not_started', 'running', 'completed'];
+  const result = { audioUrl: 'https://example.test/voice.wav', instrumentalUrl: 'https://example.test/beat.mp3',
+    mixedAudioUrl: 'https://example.test/master.mp3', performanceType: 'coherent-song-stems' };
+  const output = await requestPackageVocal('https://example.test', {
+    jobId: 'test', request: { outputFormat: 'music' }, headers: {}, delay: async () => {},
+    fetchImpl: async (_url, options) => {
+      calls.push(options.method || 'GET');
+      if (options.method === 'POST') throw new TypeError('Load failed');
+      const status = statuses.shift();
+      return Response.json({ status, result: status === 'completed' ? result : null });
+    },
+  });
+  assert.deepEqual(calls, ['GET', 'POST', 'GET', 'GET']);
+  assert.equal(output.mixedAudioUrl, result.mixedAudioUrl);
+});
 import { restoreProjectOutputs } from '../src/utils/projectRestore.mjs';
 import { initialProducerSession, producerAudioLibrary } from '../src/utils/producerSession.mjs';
 import { projectTakes } from '../src/utils/projectTakes.mjs';

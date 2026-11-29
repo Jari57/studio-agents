@@ -5124,6 +5124,22 @@ app.post('/api/generate-image', verifyFirebaseToken, requireAuthOrFreeLimit, che
 // Vocal/speech generation charges 2 credits
 app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoice, requireAuthOrFreeLimit, checkCreditsFor('vocal'), generationLimiter, async (req, res) => {
   try {
+    const productionKey = req.headers?.['idempotency-key'] || '';
+    const packageJobId = req.user?.uid && /^production-(prod_[a-f0-9]{32})-vocals-\d+$/.exec(productionKey)?.[1];
+    if (packageJobId) {
+      const accepted = await productionJobs.writeVocalReceipt(req.user.uid, packageJobId, {
+        key: productionKey, status: 'running', startedAt: Date.now(),
+      }).catch(() => false);
+      if (!accepted) {
+        await refundCredits(req, 'package vocal checkpoint unavailable or already submitted');
+        return res.status(409).json({ error: 'Studio could not start a new vocal for this package. Check the existing production before retrying.' });
+      }
+      res.once('finish', () => {
+        if (res.statusCode >= 400) void productionJobs.writeVocalReceipt(req.user.uid, packageJobId, {
+          key: productionKey, status: 'failed',
+        }).catch(() => {});
+      });
+    }
     const {
       prompt,
       voice = 'rapper-male-1',
@@ -6770,7 +6786,7 @@ Do NOT include any other text.`
         ? 'isolated-musical-vocal'
         : (provider === 'bark-singing' ? 'musical-preview' : 'spoken-vocal');
 
-      res.json({
+      const vocalResult = {
         audioUrl: permanentUrl || audioUrl,
         vocalUrl: !wasMixed || isolatedMusicalVocal ? permanentUrl || audioUrl : null,
         storagePath,
@@ -6800,7 +6816,18 @@ Do NOT include any other text.`
         message: refSongAnalysis 
           ? `Vocal generated via ${provider} with reference-informed direction; listen to confirm the result`
           : `Professional vocal generated via ${provider}`
-      });
+      };
+      if (packageJobId) {
+        // Save only shipped cloud assets. A client disconnect cannot erase a
+        // completed provider result, or turn the next resume into a new purchase.
+        const { temporaryUrl, referenceAnalysis, ...recoverable } = vocalResult;
+        await productionJobs.writeVocalReceipt(req.user.uid, packageJobId, vocalResult.isDurable
+          ? { key: productionKey, status: 'completed', result: recoverable }
+          : { key: productionKey, status: 'failed' }).catch(error => {
+          logger.warn('Could not save package vocal result', { error: error.message });
+        });
+      }
+      res.json(vocalResult);
     } else {
       logger.error('❌ All vocal generation methods failed');
       
@@ -11368,6 +11395,16 @@ app.get('/api/production-jobs/active', verifyFirebaseToken, requireAuth, apiLimi
   } catch (error) {
     logger.error('❌ Production job recovery failed', { userId: req.user.uid, error: error.message });
     res.status(500).json({ error: 'Failed to recover the latest production job' });
+  }
+});
+
+app.get('/api/production-jobs/:jobId/vocal-result', verifyFirebaseToken, requireAuth, apiLimiter, async (req, res) => {
+  try {
+    const receipt = await productionJobs.getVocalReceipt(req.user.uid, req.params.jobId);
+    res.set('Cache-Control', 'private, no-store');
+    res.json(receipt ? { status: receipt.status, result: receipt.result || null } : { status: 'not_started' });
+  } catch {
+    res.status(503).json({ error: 'Studio could not check the package vocal status.' });
   }
 });
 
