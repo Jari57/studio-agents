@@ -146,9 +146,18 @@ test.describe('release smoke checks', () => {
       await page.addInitScript(url => Object.assign(window, { studioFixtureBackend: url }), `http://127.0.0.1:${address.port}`);
       if (browserName === 'chromium' && shortVoiceSongs) {
         await page.addInitScript(() => {
+          let attempt = 0;
           navigator.mediaDevices.getUserMedia = async () => {
+            if (++attempt === 1) throw new DOMException('Permission denied', 'NotAllowedError');
             const context = new AudioContext();
-            return context.createMediaStreamDestination().stream;
+            await context.resume();
+            const oscillator = context.createOscillator();
+            const gain = context.createGain();
+            const output = context.createMediaStreamDestination();
+            gain.gain.value = 0.15;
+            oscillator.connect(gain).connect(output);
+            oscillator.start();
+            return output.stream;
           };
         });
       }
@@ -167,19 +176,23 @@ test.describe('release smoke checks', () => {
       await vocals.getByLabel(/I listened/).check();
       await vocals.getByRole('button', { name: 'Save and use sample' }).click();
       await expect.poll(() => actions).toEqual(['GET /api/v2/singing-references', 'POST /api/v2/singing-references/pending/approve']);
-      await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
+      await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
       await vocals.getByRole('button', { name: 'Add a new sample' }).click();
       if (browserName === 'chromium' && shortVoiceSongs) {
         await vocals.getByRole('button', { name: 'Record voice sample' }).click();
+        await expect(vocals.getByRole('alert')).toContainText('Microphone access is blocked');
+        await expect(vocals.getByRole('button', { name: 'Upload audio' })).toBeVisible();
+        await vocals.getByRole('button', { name: 'Record voice sample' }).click();
         await expect(vocals.getByRole('timer')).toBeVisible();
+        await expect(vocals.getByText('Voice detected. Keep going.')).toBeVisible();
         await vocals.getByRole('button', { name: 'Discard new take' }).click();
         await expect(vocals.getByRole('timer')).toHaveCount(0);
       }
       await vocals.getByRole('button', { name: 'Back to saved samples' }).click();
-      await expect(vocals.getByRole('heading', { name: 'Voice ready for this song' })).toBeVisible();
+      await expect(vocals.getByRole('heading', { name: 'Voice sample saved' })).toBeVisible();
       expect(actions).toHaveLength(2);
       await vocals.getByRole('button', { name: 'Add a new sample' }).click();
-      await vocals.getByText('Upload a recording instead', { exact: true }).click();
+      await expect(vocals.getByRole('button', { name: 'Upload audio' })).toBeVisible();
       const samples = 16000 * (shortVoiceSongs ? 10 : 20);
       const audio = Buffer.alloc(44 + 2 * samples);
       audio.write('RIFF'); audio.writeUInt32LE(audio.length - 8, 4); audio.write('WAVEfmt ', 8);

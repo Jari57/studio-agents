@@ -11,16 +11,13 @@ function release(session) {
   clearInterval(session.timer);
   clearTimeout(session.limit);
   session.stream?.getTracks().forEach(track => track.stop());
-  session.recordStream?.getTracks().forEach(track => track.stop());
   session.context?.close().catch(() => {});
 }
 
 export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError, onActiveChange, minSeconds = 16, maxSeconds = 30 }) {
   const active = useRef(null);
   const [state, setState] = useState('idle');
-  const [gain, setGain] = useState(100);
-  const [hasMeter, setHasMeter] = useState(false);
-  const [peak, setPeak] = useState(0);
+  const [peak, setPeak] = useState(null);
   const [seconds, setSeconds] = useState(0);
   const supported = typeof MediaRecorder === 'function' && Boolean(globalThis.navigator?.mediaDevices?.getUserMedia);
 
@@ -39,15 +36,14 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
     return true;
   }
 
-  async function openMicrophone(recordImmediately) {
+  async function openMicrophone() {
     if (active.current) return;
     const session = {};
     active.current = session;
     onError('');
     onActiveChange(true);
     setState('asking');
-    setPeak(0);
-    setHasMeter(false);
+    setPeak(null);
     setSeconds(0);
     try {
       const Context = window.AudioContext || window.webkitAudioContext;
@@ -65,26 +61,20 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
         return;
       }
       const context = session.context;
-      if (context?.state === 'running') {
+      if (context) {
         try {
           const source = context.createMediaStreamSource(session.stream);
-          const input = context.createGain();
           const analyser = context.createAnalyser();
-          const destination = context.createMediaStreamDestination();
-          input.gain.value = gain / 100;
-          source.connect(input);
-          input.connect(analyser);
-          input.connect(destination);
-          session.input = input;
-          session.recordStream = destination.stream;
+          source.connect(analyser);
+          if (context.state === 'suspended') context.resume().catch(() => {});
           const frame = new Float32Array(analyser.fftSize);
           session.meter = setInterval(() => {
+            if (context.state !== 'running') { setPeak(null); return; }
             analyser.getFloatTimeDomainData(frame);
             let amplitude = 0;
             for (const sample of frame) amplitude = Math.max(amplitude, Math.abs(sample));
-            setPeak(previous => Math.max(Math.min(100, Math.round(amplitude * 100)), Math.round(previous * .78)));
+            setPeak(previous => Math.max(Math.min(100, Math.round(amplitude * 100)), Math.round((previous ?? 0) * .78)));
           }, 100);
-          setHasMeter(true);
         } catch { /* Use the original microphone stream if monitoring cannot start. */ }
       }
       for (const track of session.stream.getAudioTracks()) {
@@ -92,8 +82,7 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
           if (finish(session)) onError('The microphone disconnected. Reconnect it or upload a recording.');
         }, { once: true });
       }
-      if (recordImmediately) startRecording(session);
-      else setState('ready');
+      startRecording(session);
     } catch (error) {
       if (!finish(session)) return;
       onError(error.name === 'NotAllowedError'
@@ -106,7 +95,7 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
     if (!session || active.current !== session || session.recorder) return;
     try {
       const preferred = FORMATS.find(([mime]) => MediaRecorder.isTypeSupported?.(mime));
-      const recorder = new MediaRecorder(session.recordStream || session.stream, preferred ? { mimeType: preferred[0] } : undefined);
+      const recorder = new MediaRecorder(session.stream, preferred ? { mimeType: preferred[0] } : undefined);
       session.recorder = recorder;
       const chunks = [];
       recorder.ondataavailable = ({ data }) => { if (data.size) chunks.push(data); };
@@ -143,41 +132,24 @@ export default function VoiceSampleRecorder({ disabled, hasTake, onFile, onError
     setState('finishing');
   }
 
-  function updateGain(event) {
-    const value = Number(event.target.value);
-    const session = active.current;
-    if (session?.input) session.input.gain.setTargetAtTime(value / 100, session.context.currentTime, .02);
-    setGain(value);
-  }
-
   if (!supported) return <p>Microphone recording is unavailable here. Upload a recording instead.</p>;
-  const level = peak >= 92 ? 'Too loud' : peak >= 12 ? 'Good level' : 'Low input';
+  const level = peak === null ? 'Recording. Listen back to check the sound.'
+    : peak >= 98 ? 'Too loud. Move a little farther from the mic.'
+    : peak >= 3 ? 'Voice detected. Keep going.'
+    : 'Very quiet. Speak a little closer to the mic.';
   return <div className="voice-sample-recorder">
-    {(state === 'ready' || state === 'recording') && (hasMeter
-      ? <div className="voice-meter">
-          <label>Mic input gain <span aria-hidden="true">{gain}%</span>
-            <input type="range" min="50" max="200" step="5" value={gain} onChange={updateGain} disabled={state === 'recording'} />
-          </label>
-          <div className="voice-meter-track" data-level={level}>
-            <meter min={0} max={100} low={12} high={92} optimum={58} value={peak} aria-label="Microphone input level" />
-            <span>{level}</span>
-          </div>
-        </div>
-      : <p>Input metering is unavailable on this device. Listen back to check your level.</p>)}
+    {state === 'recording' && <p className="voice-mic-feedback" data-overload={peak !== null && peak >= 98}>{level}</p>}
     <div className="voice-recorder-actions">
       {state === 'recording' ? <>
         <button type="button" disabled={seconds < minSeconds} onClick={stopRecording}>Stop recording</button>
-        <span role="timer" aria-label="Recording duration">{seconds} / {maxSeconds} sec</span>
-        {seconds < minSeconds && <span>Keep going to {minSeconds} sec</span>}
+        <span role="timer" aria-label="Recording duration">{seconds}s · {seconds < minSeconds ? `Record at least ${minSeconds}s` : `Stops at ${maxSeconds}s`}</span>
       </> : <button type="button" className={state === 'idle' && hasTake ? undefined : 'voice-primary'}
-        onClick={() => state === 'ready' ? startRecording(active.current) : void openMicrophone(true)}
+        onClick={openMicrophone}
         disabled={disabled || state === 'asking' || state === 'finishing'}>
-        {{ idle: hasTake ? 'Redo recording' : 'Record voice sample', asking: 'Waiting for microphone…', ready: 'Start recording', finishing: 'Finishing…' }[state]}
+        {{ idle: hasTake ? 'Redo recording' : 'Record voice sample', asking: 'Waiting for microphone…', finishing: 'Finishing…' }[state]}
       </button>}
-      {state === 'idle' && <button type="button" className="voice-text-action" disabled={disabled}
-        onClick={() => void openMicrophone(false)}>Check mic level</button>}
       {state !== 'idle' && state !== 'finishing' && <button type="button" onClick={() => finish(active.current)}>
-        {state === 'recording' ? 'Discard new take' : 'Cancel mic check'}
+        {state === 'recording' ? 'Discard new take' : 'Cancel'}
       </button>}
     </div>
   </div>;

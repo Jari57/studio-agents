@@ -6731,7 +6731,9 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     : 'Choose the generators you want to use below.';
   const needsSongVoice = outputFormat === 'music' && voiceSource === 'personal' && !personalVoiceStatus.available;
   const quickSongNeedsVoice = needsSongVoice && quickOutcome !== 'song-draft';
-  const quickCreateDisabled = isGenerating || (!quickSongNeedsVoice && !songIdea.trim());
+  const quickSongNeedsLyrics = outputFormat === 'music' && voiceSource === 'personal' && !needsSongVoice && !shortVoiceSong
+    && quickOutcome !== 'song-draft' && (!personalLyricsExcerpt.trim() || personalLyricsExcerpt.trim().length > 400);
+  const quickCreateDisabled = isGenerating || (!quickSongNeedsVoice && !quickSongNeedsLyrics && !songIdea.trim());
   const hasVocalLyrics = Boolean((outputFormat === 'music' && voiceSource === 'personal' && !shortVoiceSong
     ? personalLyricsExcerpt : outputs.lyrics)?.trim());
   const vocalOnlyAction = Boolean((existingProject?.id || newProductionProjectIdRef.current)
@@ -6981,6 +6983,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             currentUid={() => auth.currentUser?.uid} accountId={auth.currentUser?.uid}
             genres={ALL_GENRES} projectGenre={quickMode ? quickGenre : style}
             onOpenAdvancedVocals={quickMode ? undefined : openAdvancedVocalSettings}
+            onContinueToSong={() => document.getElementById('studio-song-brief')?.focus()}
             references={songReferences.length ? songReferences : referenceSongUrl ? [{ url: referenceSongUrl, name: 'Saved song reference' }] : []}
             onReferencesChange={items => { setSongReferences(items); setReferenceSongUrl(items[0]?.url || null); }}
             voiceSource={voiceSource} onVoiceSourceChange={source => { setVoiceSource(source); setVoiceStyle(source === 'personal' ? 'cloned' : 'singer'); }}
@@ -7073,6 +7076,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                 className="quick-create-submit studio-primary-action"
                 onClick={() => {
                   if (quickSongNeedsVoice) openSongVoiceSettings();
+                  else if (quickSongNeedsLyrics) document.getElementById('personal-vocal-lyrics')?.focus();
                   else startQuickCreate();
                 }}
                 disabled={quickCreateDisabled}
@@ -7105,6 +7109,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   <>
                     <Sparkles size={18} />
                     <span>{quickSongNeedsVoice ? 'Set up my voice'
+                      : quickSongNeedsLyrics ? 'Add lyrics for my vocal'
                       : quickOutcome === 'song-draft' ? 'Create Draft'
                       : shortVoiceSong ? (quickOutcome === 'full-package' ? 'Create package in my voice' : 'Create song in my voice')
                       : voiceSource === 'personal' ? (quickOutcome === 'full-package' ? 'Create package with vocal take' : 'Create vocal take')
