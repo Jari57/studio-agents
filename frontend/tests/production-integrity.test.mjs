@@ -104,3 +104,12 @@ test('artwork failures cannot substitute video frames or reuse old image as succ
   assert.match(generation, /currentRunLyrics\(freshGeneration/);
   assert.match(generation, /handleGenerateImage\(data.output, \{ brief: songIdea, lyrics: contextLyrics, video: '' \}\)/);
 });
+
+test('a shared text billing failure pauses the package before dependent stages', () => {
+  const source = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
+  const generate = source.slice(source.indexOf('const handleGenerate ='), source.indexOf('// Keep ref in sync so clearAndGenerate'));
+  assert.match(generate, /TEXT_PROVIDER_BILLING_UNAVAILABLE[\s\S]*?textProviderBlocked = true[\s\S]*?firstFailure \? 'error' : 'pending'/);
+  assert.match(generate, /lyricsResult = await generateForSlot[\s\S]+?if \(textProviderBlocked\) await pauseForTextProvider\(\);[\s\S]+?Promise\.allSettled\(parallelToGenerate/);
+  assert.match(generate, /await generateForSlot\(videoSlot[^\n]+\n\s*if \(textProviderBlocked\) await pauseForTextProvider\(\);/);
+  assert.match(generate, /if \(textProviderBlocked\) \{\s*if \(pausedJob\) setRecoveredProductionJob\(pausedJob\);\s*return;/);
+});

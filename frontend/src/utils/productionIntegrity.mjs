@@ -1,3 +1,5 @@
+export const TEXT_PROVIDER_PAUSE = 'The text provider needs account attention. No StudioAgents credits were charged for the failed text request. Try resuming once service is restored.';
+
 // Keep orchestration decisions tied to the requested outputs, not leftover UI state.
 export function productionScope(selection = {}, includeVocals = true) {
   const vocals = Boolean(includeVocals && selection.lyrics);

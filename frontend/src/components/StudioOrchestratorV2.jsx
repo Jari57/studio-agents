@@ -27,7 +27,7 @@ import { collectProjectExport, downloadVerifiedMedia } from '../utils/projectExp
 import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, replacedSongSource } from '../utils/songSession.mjs';
 import { accountStorage, accountRequestHeaders } from '../utils/accountStorage.mjs';
 import { vocalGenerationRequest, requestVocalGeneration, vocalTakeAsset, projectWithVocalTake, projectWithCurrentVocal, projectWithAlternateVocal } from '../utils/vocalGeneration.mjs';
-import { productionScope, productionPrerequisiteError, unfinishedProductionSteps, mergeCurrentMedia, artworkRequestPrompt, artworkDirectionRequest, confirmProjectSave as confirmCloudProjectSave, currentRunLyrics } from '../utils/productionIntegrity.mjs';
+import { productionScope, productionPrerequisiteError, unfinishedProductionSteps, mergeCurrentMedia, artworkRequestPrompt, artworkDirectionRequest, confirmProjectSave as confirmCloudProjectSave, currentRunLyrics, TEXT_PROVIDER_PAUSE } from '../utils/productionIntegrity.mjs';
 import { restoreProductionConfig, withProductionConfig, mergeProductionAssets } from '../utils/productionProjectConfig.mjs';
 import { generationFailureMessage } from '../utils/generationErrors.mjs';
 import { BEAT_GENERATION_ENDPOINT, beatGenerationRequest } from '../utils/beatGenerationRequest.mjs';
@@ -2393,6 +2393,7 @@ export default function StudioOrchestratorV2({
   const toggleSection = useCallback((key) => setExpandedSections(prev => ({ ...prev, [key]: !prev[key] })), []);
   const expandSection = useCallback((key) => setExpandedSections(prev => ({ ...prev, [key]: true })), []);
   const [pipelineSteps, setPipelineSteps] = useState([]); // Live progress feed
+  const textProviderPaused = pipelineSteps.some(step => step.status === 'error' && step.errorMessage === TEXT_PROVIDER_PAUSE);
   const [retryingStep, setRetryingStep] = useState(null); // ID of pipeline step currently being retried
   const retryStepLock = useRef(false);
   const [recoveredProductionJob, setRecoveredProductionJob] = useState(null);
@@ -3586,6 +3587,7 @@ export default function StudioOrchestratorV2({
 
     // Declare outside try so finally block can close it
     let eventSource = null;
+    let textProviderBlocked = false;
 
     // Build pipeline steps based on active slots
     const steps = resumeJob?.steps?.length
@@ -3685,6 +3687,11 @@ export default function StudioOrchestratorV2({
 
       // Track promises for pipeline sequencing (must be declared before generateForSlot uses it)
       const pipelinePromises = { beatAudio: null, image: null, videoDescription: null };
+      const pauseForTextProvider = async () => {
+        // Preserve media already queued by successful parallel stages.
+        await Promise.allSettled([pipelinePromises.beatAudio, pipelinePromises.image]);
+        throw new Error(TEXT_PROVIDER_PAUSE);
+      };
 
       // Helper to generate a single slot (used for sequencing or parallel)
       const generateForSlot = async (slot, agentId, contextLyrics = '') => {
@@ -3847,6 +3854,13 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             let errorMessage = `Request failed (${response.status})`;
             try {
               const errorPayload = JSON.parse(errorText);
+              if (errorPayload.code === 'TEXT_PROVIDER_BILLING_UNAVAILABLE') {
+                const firstFailure = !textProviderBlocked;
+                textProviderBlocked = true;
+                setGeneratingSlots(prev => ({ ...prev, [slot]: false }));
+                updatePipelineStep(stepId, firstFailure ? 'error' : 'pending', TEXT_PROVIDER_PAUSE);
+                return null;
+              }
               errorMessage = errorPayload.message || errorPayload.details || errorPayload.error || errorMessage;
             } catch {
               if (errorText.trim()) errorMessage = errorText.trim();
@@ -3904,7 +3918,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         }
       }
       
-      // pipelinePromises already declared above generateForSlot
+      if (textProviderBlocked) await pauseForTextProvider();
 
       // Skip slots that already have generated output + media (only for incremental runs, not fresh)
       const hasMedia = (slot) => {
@@ -3972,6 +3986,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
       // Run audio + visual in parallel (tolerant — one failure doesn't kill the other)
       const parallelResults = await Promise.allSettled(parallelToGenerate.map(([slot, agentId]) => generateForSlot(slot, agentId, lyricsResult)));
+      if (textProviderBlocked) await pauseForTextProvider();
       const failedSlots = parallelResults
         .map((r, i) => r.status === 'rejected' ? parallelToGenerate[i][0] : null)
         .filter(Boolean);
@@ -3987,6 +4002,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           ? `${lyricsResult}\n\nVISUAL IDENTITY (album cover & video MUST match this look):\n${visualDesc.substring(0, 600)}`
           : (visualDesc ? `VISUAL IDENTITY (album cover & video MUST match this look):\n${visualDesc.substring(0, 600)}` : '');
         await generateForSlot(videoSlot[0], videoSlot[1], videoContext);
+        if (textProviderBlocked) await pauseForTextProvider();
       }
 
       // ═══════════════════════════════════════════════════════════
@@ -4130,11 +4146,15 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       
     } catch (err) {
       console.error('Generation error:', err);
-      await checkpointCurrentProduction({
+      const pausedJob = await checkpointCurrentProduction({
         status: 'needs_attention',
         steps: pipelineStepsRef.current,
         lastError: err.message || 'The production pipeline stopped unexpectedly.'
       });
+      if (textProviderBlocked) {
+        if (pausedJob) setRecoveredProductionJob(pausedJob);
+        return;
+      }
       toast.error(
         <div>
           <strong>Generation failed</strong>
@@ -4145,6 +4165,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         { id: 'orch-gen-fail', duration: 4000 }
       );
     } finally {
+      toast.dismiss('gen-all');
       // Close SSE connection
       if (eventSource) { try { eventSource.close(); } catch {} }
       pipelineSessionIdRef.current = null;
@@ -4156,7 +4177,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       // ── AUTOMATION: SCROLL TO RESULTS ──
       // Focus the user's attention on the generated outputs for a smoother feedback loop
       if (typeof window !== 'undefined') {
-        const resultsEl = document.getElementById('orchestrator-results-grid');
+        const resultsEl = document.getElementById(textProviderBlocked ? 'production-pipeline-progress' : 'orchestrator-results-grid');
         if (resultsEl) {
           resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
@@ -7362,6 +7383,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               </div>
               {recoveredProductionJob && (
                 <div style={{ marginTop: '5px', color: "var(--studio-muted, #646c64)", fontSize: '0.8rem', lineHeight: 1.45 }}>
+                  {recoveredProductionJob.lastError === TEXT_PROVIDER_PAUSE && <div>{TEXT_PROVIDER_PAUSE}</div>}
                   “{recoveredProductionJob.prompt}” was safely checkpointed. Completed assets will be reused; only unfinished stages will run again.
                 </div>
               )}
@@ -7404,7 +7426,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
         {/* Pipeline Progress Feed */}
         {pipelineSteps.length > 0 && (isGenerating || pipelineSteps.some(step => step.status === 'error')) && (
-          <div style={{
+          <div id="production-pipeline-progress" style={{
             background: "var(--studio-surface, #fbf8f1)",
             borderRadius: '12px',
             padding: isMobile ? '12px' : '16px',
@@ -7425,8 +7447,23 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               {isGenerating
                 ? <Loader2 size={14} className="spin" style={{ color: "var(--studio-sage, #566954)" }} />
                 : <X size={14} style={{ color: "var(--studio-danger, #9a4033)" }} />}
-              {isGenerating ? 'Pipeline Progress' : 'Pipeline needs attention'}
+              {isGenerating ? 'Pipeline Progress' : textProviderPaused ? 'Production paused' : 'Pipeline needs attention'}
             </div>
+            {textProviderPaused && !isGenerating && (
+              <div role="status" style={{ marginBottom: 12, fontSize: '0.85rem', lineHeight: 1.5 }}>
+                <p>{TEXT_PROVIDER_PAUSE}</p>
+                <p>Completed stages are kept. Any remaining stages are waiting.</p>
+                {recoveredProductionJob?.lastError === TEXT_PROVIDER_PAUSE && (
+                  <button type="button" onClick={resumeRecoveredProduction} style={{
+                    border: 0, borderRadius: 9, padding: '9px 14px',
+                    background: 'var(--studio-surface-alt, #e4e8dc)',
+                    color: 'var(--studio-ink, #202724)', fontWeight: 700, cursor: 'pointer'
+                  }}>
+                    Resume production
+                  </button>
+                )}
+              </div>
+            )}
             {pipelineSteps.map((step) => (
               <div key={step.id} style={{
                 display: 'flex',
@@ -7453,7 +7490,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                   flex: 1
                 }}>
                   <div>{step.label}</div>
-                  {step.status === 'error' && step.errorMessage && (
+                  {step.status === 'error' && step.errorMessage && step.errorMessage !== TEXT_PROVIDER_PAUSE && (
                     <div style={{ marginTop: '3px', fontSize: '0.7rem', lineHeight: 1.35, color: "var(--studio-accent, #a34229)" }}>
                       {step.errorMessage}
                     </div>
@@ -7464,7 +7501,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
                     {((step.endTime - step.startTime) / 1000).toFixed(1)}s
                   </span>
                 )}
-                {step.status === 'error' && ['beat-audio', 'vocals', 'image', 'video', 'mux', 'final'].includes(step.id)
+                {step.status === 'error' && step.errorMessage !== TEXT_PROVIDER_PAUSE && ['beat-audio', 'vocals', 'image', 'video', 'mux', 'final'].includes(step.id)
                   && (step.id !== 'vocals' || ((mediaUrls.vocals || mediaUrls.lyricsVocal)
                     ? mediaDurabilityRef.current.vocals !== false : Boolean(outputs.lyrics?.trim()))) && (
                   <button
