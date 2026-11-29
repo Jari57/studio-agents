@@ -759,15 +759,18 @@ async function runReplicateWithRateLimitRetry(model, input, operationName) {
   const configuredTimeoutMs = Number(process.env.REPLICATE_GENERATION_TIMEOUT_MS);
   const isStemSeparation = /vocal stem separation/i.test(operationName);
   const isFullSong = /MiniMax vocal generation/i.test(operationName);
+  const isSingingConversion = operationName === 'Singing voice conversion';
   // Separation is a separate queued GPU job. Production evidence showed a
   // 50-second cold start consuming most of its old 90-second total budget.
   // The live full-song test was aborted by our own Cancel-After at 150s.
   // Allow the combined sung performance its own finite window; do not widen
   // standalone beat/image budgets or silently purchase a second prediction.
-  const defaultTimeoutMs = isFullSong ? 300000 : isStemSeparation ? 180000 : /MiniMax beat generation/i.test(operationName) ? 150000 : 90000;
+  const timeoutCapMs = isFullSong ? 300000 : isStemSeparation || isSingingConversion ? 180000 : 150000;
+  const defaultTimeoutMs = isFullSong || isStemSeparation || isSingingConversion || /MiniMax beat generation/i.test(operationName)
+    ? timeoutCapMs : 90000;
   const timeoutMs = Math.max(
     30000,
-    Math.min(configuredTimeoutMs || defaultTimeoutMs, isFullSong ? 300000 : isStemSeparation ? 180000 : 150000)
+    Math.min(configuredTimeoutMs || defaultTimeoutMs, timeoutCapMs)
   );
   const maxCreateAttempts = 2;
   let lastError = null;
