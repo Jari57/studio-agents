@@ -7,7 +7,7 @@ const source = readFileSync(new URL('../src/components/StudioView.jsx', import.m
 test('explicit top-level routes do not restore a stale saved agent workspace', () => {
   assert.match(
     source,
-    /if \(tabOrId !== 'project_canvas'\) return null;[\s\S]*?\(activeTab === 'agents' \|\| activeTab === 'project_canvas'\) && savedId/
+    /if \(agent\) return agent;[\s\S]*?return null;[\s\S]*?studio_agent_/
   );
 });
 
@@ -41,4 +41,19 @@ test('resource and More cards share mouse and keyboard-safe navigation', () => {
   assert.match(source, /const openMoreItem = \(item\) => \{[\s\S]*?setSelectedAgent\(null\);/);
   assert.match(source, /onClick=\{\(\) => openMoreItem\(item\)\}/);
   assert.match(source, /event\.key === 'Enter' \|\| event\.key === ' '[\s\S]*?openMoreItem\(item\)/);
+});
+
+test('workspace timers and touch gestures cannot force navigation or reload', () => {
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8');
+  const boundary = readFileSync(new URL('../src/components/ErrorBoundary.jsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /useSwipeNavigation|swipeHandlers/);
+  assert.match(source, /const setActiveTab = \(tab\) => \{\s*if \(tab === activeTabRef.current\) return;/);
+  assert.match(source, /onClick=\{checkStudioConnection\}>Retry connection/);
+  assert.equal((app.match(/window\.location\.reload\(/g) || []).length, 1);
+  assert.doesNotMatch(boundary.slice(boundary.indexOf('componentDidCatch'), boundary.indexOf('extractCrashLocation =')), /window\.location\.reload/);
+});
+
+test('creating a project from an open orchestrator does not change its editor key on save', () => {
+  const block = source.slice(source.indexOf('            onCreateProject={project => saveOrchestratorProject'));
+  assert.match(block.slice(0, 260), /selectInitial: false/);
 });

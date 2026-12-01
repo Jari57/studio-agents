@@ -5,7 +5,6 @@ import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics } from
 import { 
   Sparkles, Zap, Music, PlayCircle, Target, Users as UsersIcon, Rocket, Shield, Globe as GlobeIcon, Folder, FolderOpen, FolderPlus, Book, Cloud, Search, Download, Share2, CircleHelp, MessageSquare, Play, Pause, Volume2, VolumeX, Maximize2, Minimize2, Home, ArrowLeft, Mic, Save, Lock as LockIcon, CheckCircle, Check, Settings, Languages, CreditCard, Database as DatabaseIcon, Twitter, Instagram, RefreshCw, Sun, Moon, Trash2, Eye, Plus, Landmark, ArrowRight, ChevronLeft, ChevronRight, ChevronUp, X, Bell, Menu, LogOut, User, Crown, LayoutGrid, TrendingUp, Disc, Video as VideoIcon, FileAudio as FileMusic, Activity, Film, FileText, Hash, Image as ImageIcon, Undo, Redo, Mail, Clock, Cpu, Edit3, Upload, List as ListIcon, Calendar, Award, CloudOff, Loader2, Copy, Layers, Link2
 } from 'lucide-react';
-import { useSwipeNavigation } from '../hooks/useSwipeNavigation';
 import { useStudioTheme } from '../hooks/useStudioTheme';
 import DOMPurify from 'dompurify';
 import toast from 'react-hot-toast';
@@ -473,7 +472,7 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
       // An explicit top-level Studio route must win over the last agent that
       // happened to be open. Otherwise the saved agent workspace masks the
       // requested page and makes navigation appear unresponsive.
-      if (tabOrId !== 'project_canvas') return null;
+      return null;
     }
     const uid = localStorage.getItem('studio_user_id') || 'guest';
     const savedId = localStorage.getItem(`studio_agent_${uid}`);
@@ -849,6 +848,7 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
 
   // Custom setter that updates URL
   const setActiveTab = (tab) => {
+    if (tab === activeTabRef.current) return;
     // A tab change always dismisses the full-screen production pipeline. The
     // two explicit pipeline launchers set it back to true immediately after
     // selecting My Studio, so ordinary navigation can never leave it mounted.
@@ -869,13 +869,6 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
       trackPageView(`/studio/${tab}`, `Studio - ${tab.charAt(0).toUpperCase() + tab.slice(1)}`);
     }
   };
-  
-  // Swipe Navigation Hook - matches bottom nav order
-  const swipeHandlers = useSwipeNavigation(
-    ['agents', 'hub', 'mystudio', 'activity', 'resources'],
-    activeTab,
-    setActiveTab
-  );
   
   // Persistence Effects
   useEffect(() => {
@@ -2307,46 +2300,51 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
     }
   }, [initialTab]);
   
-  // System Health Check (with retry tolerance — 3 consecutive failures before maintenance)
+  // Connectivity checks report degraded service without interrupting editing.
   const healthFailCountRef = useRef(0);
-  useEffect(() => {
-    const checkHealth = async () => {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 10000);
-        const res = await fetch(`${BACKEND_URL}/api/health`, { signal: controller.signal });
-        clearTimeout(timeout);
-        if (!res.ok) throw new Error('Backend unreachable');
-        const data = await res.json();
-        const capabilities = data.services?.capabilities || {};
-        const capabilityStates = Object.values(capabilities).map(capability => capability?.status);
-        const hasMissingProvider = capabilityStates.length === 0
-          || capabilityStates.some(status => String(status || '').startsWith('missing'));
-        healthFailCountRef.current = 0;
-        setSystemStatus({ 
-          status: hasMissingProvider ? 'degraded' : 'configured',
-          message: hasMissingProvider
-            ? (capabilityStates.length === 0 ? 'Provider readiness is unavailable' : 'Some creation providers need configuration')
-            : 'Creation providers configured — access is verified when you generate',
-          details: data 
-        });
-      } catch (err) {
-        healthFailCountRef.current += 1;
-        devWarn(`Health check failed (${healthFailCountRef.current}/3):`, err);
-        if (healthFailCountRef.current >= 3) {
-          setSystemStatus({ 
-            status: 'maintenance', 
-            message: 'System Under Maintenance',
-            details: err.message
-          });
-        }
-      }
-    };
-    
-    checkHealth();
-    const interval = setInterval(checkHealth, 30000);
-    return () => clearInterval(interval);
+  const healthRequestRef = useRef(null);
+  const checkStudioConnection = useCallback(async () => {
+    if (healthRequestRef.current) return;
+    const controller = new AbortController();
+    healthRequestRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(BACKEND_URL + '/api/health', { signal: controller.signal });
+      if (!res.ok) throw new Error('Backend unreachable');
+      const data = await res.json();
+      if (healthRequestRef.current !== controller) return;
+      const states = Object.values(data.services?.capabilities || {}).map(capability => capability?.status);
+      const hasMissingProvider = states.length === 0 || states.some(status => String(status || '').startsWith('missing'));
+      healthFailCountRef.current = 0;
+      setMaintenanceDismissed(false);
+      setSystemStatus({
+        status: hasMissingProvider ? 'degraded' : 'configured',
+        message: !states.length ? 'Provider readiness is unavailable' : hasMissingProvider
+          ? 'Some creation providers need configuration'
+          : 'Creation providers configured',
+        details: data,
+      });
+    } catch (error) {
+      if (healthRequestRef.current !== controller) return;
+      healthFailCountRef.current += 1;
+      devWarn('Health check failed (' + healthFailCountRef.current + '/3):', error);
+      if (healthFailCountRef.current >= 3) setSystemStatus({
+        status: 'maintenance', message: 'Studio connection interrupted', details: error.message,
+      });
+    } finally {
+      clearTimeout(timeout);
+      if (healthRequestRef.current === controller) healthRequestRef.current = null;
+    }
   }, []);
+  useEffect(() => {
+    void checkStudioConnection();
+    const interval = setInterval(checkStudioConnection, 30000);
+    return () => {
+      clearInterval(interval);
+      healthRequestRef.current?.abort();
+      healthRequestRef.current = null;
+    };
+  }, [checkStudioConnection]);
 
   // NOTE: handleTextToVoiceRef is initialized earlier (line ~360) with safe fallback
   useEffect(() => {
@@ -11496,7 +11494,7 @@ ABSOLUTE RULES (violating any = failure):
   }
 
   return (
-    <div className={`studio-container studio-shell ${theme}-theme`} {...swipeHandlers}>
+    <div className={`studio-container studio-shell ${theme}-theme`}>
       <aside className="studio-nav studio-sidebar">
         <div className="studio-nav-logo" onClick={() => onBack?.()}>
           <div className="logo-box studio-logo">
@@ -11808,6 +11806,13 @@ ABSOLUTE RULES (violating any = failure):
           </div>
         </header>
 
+        {systemStatus.status === 'maintenance' && !maintenanceDismissed && (
+          <div className="studio-connection-notice">
+            <p role="status">Studio can’t reach the server right now. Keep this page open if you have unsaved work.</p>
+            <button type="button" className="btn-pill glass" onClick={checkStudioConnection}>Retry connection</button>
+            <button type="button" className="btn-icon-circle glass" aria-label="Dismiss connection message" onClick={() => setMaintenanceDismissed(true)}><X size={16} /></button>
+          </div>
+        )}
         <div className="studio-content studio-workspace">
           <SectionErrorBoundary name="Main Content">
             {renderContent()}
@@ -14212,8 +14217,8 @@ ABSOLUTE RULES (violating any = failure):
             onSaveToProject={(project, options) => saveOrchestratorProject(project, {
               uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id, selectInitial: options?.selectInitial
             })}
-            onCreateProject={(project, options) => saveOrchestratorProject(project, {
-              uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id, selectInitial: options?.selectInitial
+            onCreateProject={project => saveOrchestratorProject(project, {
+              uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id, selectInitial: false
             })}
             onUpdateCreations={(agentId, creations) => {
               setAgentCreations(prev => ({
@@ -14841,50 +14846,6 @@ ABSOLUTE RULES (violating any = failure):
           </div>
         </nav>
       </main>
-
-      {/* Maintenance Mode Overlay */}
-      {systemStatus.status === 'maintenance' && !maintenanceDismissed && (
-        <div className="modal-overlay" style={{ zIndex: 9999, backdropFilter: 'blur(10px)', background: 'rgba(0,0,0,0.85)' }}>
-          <div className="modal-content animate-fadeInUp" style={{ textAlign: 'center', border: '1px solid var(--color-red)', position: 'relative' }}>
-            <button 
-              onClick={() => setMaintenanceDismissed(true)}
-              style={{ 
-                position: 'absolute', 
-                top: '1rem', 
-                right: '1rem', 
-                background: 'transparent', 
-                border: 'none', 
-                cursor: 'pointer',
-                color: 'var(--text-secondary)',
-                padding: '4px'
-              }}
-              aria-label="Dismiss maintenance message"
-            >
-              <X size={20} />
-            </button>
-            <div className="modal-body" style={{ padding: '1.5rem', textAlign: 'center' }}>
-            <div className="logo-box" style={{ width: '64px', height: '64px', margin: '0 auto 1.5rem', background: 'rgba(239, 68, 68, 0.1)' }}>
-              <Activity size={32} color="var(--color-red)" />
-            </div>
-            <h2 style={{ color: 'var(--color-red)', marginBottom: '1rem' }}>System Maintenance</h2>
-            <p style={{ marginBottom: '1.5rem', color: 'var(--text-secondary)' }}>
-              The Studio is currently undergoing critical updates or experiencing connectivity issues. 
-              <br/>Please check back in a few minutes.
-            </p>
-            <div style={{ padding: '1rem', background: "var(--studio-surface-alt)", borderRadius: '8px', fontSize: '0.85rem', fontFamily: 'monospace' }}>
-              Status: {systemStatus.details || 'Backend Unreachable'}
-            </div>
-            <button 
-              className="cta-button-secondary" 
-              style={{ marginTop: '2rem', width: '100%' }}
-              onClick={() => window.location.reload()}
-            >
-              <RefreshCw size={16} style={{ marginRight: '8px' }} /> Retry Connection
-            </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Credits Info Modal */}
       {showCreditsModal && (

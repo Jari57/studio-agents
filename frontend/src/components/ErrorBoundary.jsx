@@ -15,32 +15,6 @@ class ErrorBoundary extends React.Component {
   componentDidCatch(error, errorInfo) {
     this.setState({ error, errorInfo });
     
-    // Auto-refresh on ChunkLoadError/Dynamic Import failure
-    // This happens when a new version is deployed and the user has an old one open
-    const isChunkError = /Loading chunk|Failed to fetch dynamically imported module/.test(error?.message);
-    if (isChunkError) {
-      console.warn("🔄 Version mismatch (ChunkLoadError) detected. Refreshing for latest version...");
-      
-      // Use sessionStorage to prevent infinite reload loops
-      const reloadCount = parseInt(sessionStorage.getItem('chunk_reload_count') || '0');
-      const lastReload = sessionStorage.getItem('last_version_reload');
-      const now = Date.now();
-      
-      // Give up after 3 reload attempts — show error screen instead of looping
-      if (reloadCount >= 3) {
-        console.warn('\uD83D\uDED1 Chunk reload failed 3 times. Showing error screen.');
-        return;
-      }
-      
-      const backoff = Math.min(5000 * Math.pow(2, reloadCount), 30000);
-      if (!lastReload || (now - parseInt(lastReload)) > backoff) {
-        sessionStorage.setItem('chunk_reload_count', String(reloadCount + 1));
-        sessionStorage.setItem('last_version_reload', now.toString());
-        window.location.reload();
-        return;
-      }
-    }
-    
     // Extract crash location from stack
     const crashLocation = this.extractCrashLocation(error?.stack);
     
@@ -74,8 +48,6 @@ class ErrorBoundary extends React.Component {
   }
 
   handleRetry = () => {
-    // Clear chunk reload counter on manual retry so user gets fresh attempts
-    sessionStorage.removeItem('chunk_reload_count');
     this.setState({ hasError: false, error: null, errorInfo: null });
   };
 

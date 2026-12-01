@@ -12,24 +12,15 @@ const lazyWithRetry = (importFn) => React.lazy(() =>
     return new Promise(resolve => setTimeout(resolve, 1000))
       .then(() => importFn())
       .catch(() => {
-        // Final retry — force reload if chunks are truly broken
-        if (!sessionStorage.getItem('chunk_reload')) {
-          sessionStorage.setItem('chunk_reload', '1');
-          window.location.reload();
-        }
-        // If we already reloaded once, surface the error
         return { default: () => (
           <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: "var(--studio-bg)", color: "var(--studio-ink)", flexDirection: 'column', gap: '16px' }}>
             <p>Failed to load. Please refresh the page.</p>
-            <button onClick={() => { sessionStorage.removeItem('chunk_reload'); window.location.reload(); }} style={{ padding: '8px 24px', borderRadius: '8px', background: "var(--studio-accent)", color: "var(--studio-on-accent)", border: 'none', cursor: 'pointer' }}>Refresh</button>
+            <button onClick={() => window.location.reload()} style={{ padding: '8px 24px', borderRadius: '8px', background: "var(--studio-accent)", color: "var(--studio-on-accent)", border: 'none', cursor: 'pointer' }}>Refresh</button>
           </div>
         )};
       });
   })
 );
-
-// Clear chunk reload flag on successful load
-if (sessionStorage.getItem('chunk_reload')) sessionStorage.removeItem('chunk_reload');
 
 const LandingPage = lazyWithRetry(() => import('./components/LandingPage'));
 const StudioView = lazyWithRetry(() => import('./components/StudioView'));
@@ -82,6 +73,7 @@ function App() {
   // Hash-based routing state
   const [currentHash, setCurrentHash] = useState(window.location.hash || '#/');
   const previousHashRef = useRef(window.location.hash || '#/');
+  const openedBareHome = useRef(!window.location.hash);
   const resourceReturnRef = useRef(resourceNavigationContext('#/', window.location.hash || '#/', '#/', window.history.state).returnHash);
   const [startOrchestrator, setStartOrchestrator] = useState(false);
   const [startTour, setStartTour] = useState(false);
@@ -112,7 +104,7 @@ function App() {
   useEffect(() => {
     const hasUserId = localStorage.getItem('studio_user_id');
     const isGuest = localStorage.getItem('studio_guest_mode') === 'true';
-    if ((hasUserId || isGuest) && currentHash === '#/') {
+    if (openedBareHome.current && (hasUserId || isGuest) && currentHash === '#/') {
       // [App] Session detected on mount, skipping landing page');
       setCurrentHash('#/studio/mystudio');
       window.location.hash = '#/studio/mystudio';

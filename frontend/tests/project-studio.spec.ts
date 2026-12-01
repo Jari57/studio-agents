@@ -83,3 +83,23 @@ test('retrying a failed project save reuses the uploaded file', async ({ page })
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('project-studio-fixture')!).assets
     .some((asset: { id: string }) => asset.id === 'uploaded'))).toBe(true);
 });
+
+test('studio swipes do not dismiss an open song brief', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('studio_guest_mode', 'true');
+    localStorage.setItem('cookie_consent', 'true');
+    localStorage.removeItem('studio_user_id');
+  });
+  await page.goto('/#/studio/mystudio');
+  await page.getByRole('button', { name: 'Create a song', exact: true }).click();
+  const brief = page.getByRole('textbox', { name: 'Describe your song' });
+  await brief.fill('Keep this draft on screen');
+  await brief.evaluate(target => {
+    for (const [type, x, y] of [['touchstart', 320, 220], ['touchmove', 100, 224], ['touchend', 100, 224]] as const) {
+      const touch = new Touch({ identifier: 1, target, clientX: x, clientY: y });
+      target.dispatchEvent(new TouchEvent(type, { bubbles: true, targetTouches: type === 'touchend' ? [] : [touch] }));
+    }
+  });
+  await expect(page).toHaveURL(/#\/studio\/mystudio$/);
+  await expect(brief).toHaveValue('Keep this draft on screen');
+});

@@ -113,7 +113,7 @@ test('orchestrator adapters return durable promises; cloud saver never bypasses 
   const saver = source.slice(source.indexOf('async function saveProjectToCloud'), source.indexOf('// Shared generated-project adapter'));
   const adapters = source.slice(source.indexOf('            onSaveToProject={(project, options) =>'), source.indexOf('            onUpdateCreations='));
   assert.match(adapters, /onSaveToProject=\{\(project, options\) => saveOrchestratorProject/);
-  assert.match(adapters, /onCreateProject=\{\(project, options\) => saveOrchestratorProject/);
+  assert.match(adapters, /onCreateProject=\{project => saveOrchestratorProject/);
   assert.doesNotMatch(adapters, /setTimeout|toast\.success|setProjects/);
   assert.doesNotMatch(saver, /pruneLargeProjectData|retryResponse|retryResult/);
   assert.match(saver, /response\.status === 409[\s\S]*?throw new Error/);
