@@ -95,9 +95,10 @@ const { ownedAudioAsset, readOwnedAudio, approvedSingingReference, personalLyric
 const { mountSingingReferenceRoutes } = require('./services/singingReferenceRoutes');
 const { decodeStorageDataUrl } = require('./services/storageDataUrl');
 const { analyzeSongReferences } = require('./services/songReferenceAnalysis');
-const { readRemoteMedia } = require('./services/safeMediaDownload');
+const { readRemoteMedia, downloadAudio: downloadOwnedVideoInput } = require('./services/safeMediaDownload');
 const { analyzeMusicBeats } = require('./services/beatDetectionService');
-const { getVideoMetadata } = require('./services/videoCompositionService');
+const { getVideoMetadata, renderVerticalPromo } = require('./services/videoCompositionService');
+const { withVideoTemp, storyboardPreview, normalizeStoryboard, promoSettings } = require('./services/musicVideoStoryboard');
 const { generateSyncedMusicVideo } = require('./services/videoGenerationOrchestrator');
 const {
   mixAudioFromUrls,
@@ -677,7 +678,7 @@ const requireAdmin = (req, res, next) => {
 // =============================================================================
 
 // Factory function to create credit check middleware with specific cost
-const { assertPrivateMediaOwnership } = require('./services/privateMediaBoundary');
+const { assertPrivateMediaOwnership, privateMediaOwner } = require('./services/privateMediaBoundary');
 const { createCreditReservationService } = require('./services/creditReservation');
 const {
   checkCreditsFor,
@@ -11855,7 +11856,50 @@ app.post('/api/generate-synced-video-test', async (req, res) => {
  * Supports 30s, 60s, and 180s (3 minute) videos
  */
 // Synced video charges 20 credits (complex operation)
-app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCreditsFor('video-synced'), generationLimiter, async (req, res) => {
+function requireOwnedVideoMedia(url, uid) {
+  if (typeof url === 'string' && url.length <= 4096 && url.startsWith('https://')) {
+    try {
+      if (privateMediaOwner(url, [FIREBASE_STORAGE_BUCKET]) === uid) return;
+    } catch { /* invalid storage URL */ }
+  }
+  throw Object.assign(new Error('Save the media to this project before using it in the video editor.'), { status: 400 });
+}
+
+app.post('/api/music-video/storyboard', verifyFirebaseToken, requireAuth, generationLimiter, async (req, res) => {
+  try {
+    const { audioUrl, lyrics } = req.body;
+    requireOwnedVideoMedia(audioUrl, req.user.uid);
+    const storyboard = await storyboardPreview({ audioUrl, lyrics }, logger);
+    res.json({ storyboard });
+  } catch (error) {
+    logger.warn('Music video preview failed', { error: error.message });
+    res.status(error.status || 422).json({ error: error.status ? error.message : 'The saved master could not be analyzed. Check that it plays, then retry.' });
+  }
+});
+
+app.post('/api/music-video/promo', verifyFirebaseToken, requireAuth, generationLimiter, async (req, res) => {
+  try {
+    requireOwnedVideoMedia(req.body.videoUrl, req.user.uid);
+    const options = promoSettings(req.body);
+    await withVideoTemp(async dir => {
+      const input = path.join(dir, 'release.mp4');
+      const output = path.join(dir, 'vertical-promo.mp4');
+      await downloadOwnedVideoInput(req.body.videoUrl, input);
+      const meta = await getVideoMetadata(input);
+      if (!meta.video || !meta.audio || options.start + options.duration > meta.duration + 0.05) {
+        throw Object.assign(new Error('Choose a clip that fits inside the saved video.'), { status: 400 });
+      }
+      await renderVerticalPromo(input, output, options);
+      await new Promise((resolve, reject) => res.download(output, 'vertical-promo.mp4',
+        { headers: { 'Cache-Control': 'private, no-store' } }, error => error ? reject(error) : resolve()));
+    });
+  } catch (error) {
+    logger.warn('Music video promo failed', { error: error.message });
+    if (!res.headersSent) res.status(error.status || 422).json({ error: error.status ? error.message : 'The promo could not be exported. Try again.' });
+  }
+});
+
+async function handleMusicVideoGeneration(req, res) {
   try {
     const {
       audioUrl,
@@ -11865,7 +11909,7 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
       referenceImage,
       songTitle = 'Untitled',
       duration: rawDuration = 30, // 30, 60, or 180 seconds
-      style = 'cinematic'
+      style = 'cinematic', storyboard, projectId, replaceIndex
     } = req.body;
 
     const duration = Math.min(Math.max(parseInt(rawDuration) || 30, 8), 300);
@@ -11883,11 +11927,33 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
 
     // Validate duration — snap to nearest valid bucket
     const validDurations = [30, 60, 90, 120, 180, 240];
-    const requestedDuration = validDurations.reduce((prev, curr) =>
+    let requestedDuration = validDurations.reduce((prev, curr) =>
       Math.abs(curr - duration) < Math.abs(prev - duration) ? curr : prev
     );
 
-    if (duration !== requestedDuration) {
+    const replacing = req.path === '/api/music-video/replace';
+    let videoDirection;
+    if (storyboard || replacing) {
+      if (typeof projectId !== 'string' || !projectId || projectId.length > 150) {
+        throw Object.assign(new Error('Save the project before rendering a storyboard.'), { status: 400 });
+      }
+      const uid = req.user.uid;
+      const board = normalizeStoryboard(storyboard, { original: !replacing });
+      requireOwnedVideoMedia(audioUrl, uid);
+      if (board.referenceUrl) requireOwnedVideoMedia(board.referenceUrl, uid);
+      board.sources.forEach(url => requireOwnedVideoMedia(url, uid));
+      if (replacing && (!Number.isInteger(replaceIndex) || !board.scenes[replaceIndex])) {
+        throw Object.assign(new Error('Select an existing storyboard scene.'), { status: 400 });
+      }
+      requestedDuration = board.durationFrames / 30;
+      videoDirection = {
+        board,
+        replaceIndex: replacing ? replaceIndex : null,
+        storeSource: async source => (await uploadToStorage(await fs.promises.readFile(source), uid, 'music-video-shot.mp4', 'video/mp4')).url,
+      };
+    }
+
+    if (!videoDirection && duration !== requestedDuration) {
       logger.warn('Duration snapped to nearest valid bucket', { requested: duration, using: requestedDuration });
     }
 
@@ -11895,7 +11961,6 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
       duration: requestedDuration,
       title: songTitle,
       style,
-      audioUrl: audioUrl.substring(0, 50),
       hasImageUrl: !!imageUrl,
       hasReferenceImage: !!referenceImage,
       hasVideoUrl: !!videoUrl
@@ -11916,9 +11981,7 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
     // result needs multiple provider and FFmpeg stages and can exceed the
     // browser's request timeout. Always return a job immediately and let the
     // existing status endpoint carry the operation to completion.
-    const shouldQueueVideo = true;
-    
-    if (shouldQueueVideo) {
+    {
       // Queue for background processing
       logger.info('Synced video queued for background processing', {
         duration: requestedDuration
@@ -11943,7 +12006,8 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
         duration: requestedDuration,
         title: songTitle,
         videoUrl: null,
-        error: null
+        error: null,
+        ...(videoDirection ? { projectId } : {}),
       };
       videoJobs.set(jobId, queuedJob);
       await _saveVideoJob(jobId, queuedJob);
@@ -11959,7 +12023,8 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
         replicateKey,
         logger,
         effectiveImageUrl,
-        videoUrl
+        videoUrl,
+        videoDirection
       ).then(async (result) => {
         if (result.success) {
           let finalUrl = result.videoUrl;
@@ -11969,13 +12034,14 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
               const videoBuffer = fs.readFileSync(finalUrl);
               const fileName = `synced_video_${songTitle.replace(/[^a-zA-Z0-9.-]/g, '_')}_${Date.now()}.mp4`;
               const uploadResult = await uploadToStorage(videoBuffer, jobUserId, fileName, 'video/mp4');
-              try { fs.unlinkSync(finalUrl); } catch {}
               finalUrl = uploadResult.url;
             } catch (upErr) {
               // A Railway-local path is not usable by the browser and will be
               // lost on restart. Treat publication failure as a failed job so
               // the UI reports truthfully and the generation is refunded.
               throw new Error(`Video rendered but could not be published: ${upErr.message}`);
+            } finally {
+              await fs.promises.unlink(result.videoUrl).catch(() => {});
             }
           }
           const completedJob = {
@@ -11988,6 +12054,7 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
             bpm: result.bpm,
             beats: result.beatCount,
             segments: result.segments,
+            ...(result.storyboard ? { storyboard: result.storyboard } : {}),
             updatedAt: Date.now()
           };
           await settleDetachedReservation(completedJob, 'consume', 'synced video generation completed');
@@ -12038,63 +12105,18 @@ app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, checkCr
       });
     }
 
-    // For 30-second videos, generate inline (faster)
-    const result = await generateSyncedMusicVideo(
-      audioUrl,
-      videoPrompt,
-      songTitle,
-      requestedDuration,
-      replicateKey,
-      logger,
-      effectiveImageUrl,
-      videoUrl
-    );
-
-    if (result.success) {
-      let finalVideoUrl = result.videoUrl;
-
-      // Upload local file to Firebase Storage for a permanent URL
-      if (result.videoUrl && !result.videoUrl.startsWith('http') && fs.existsSync(result.videoUrl)) {
-        try {
-          const videoBuffer = fs.readFileSync(result.videoUrl);
-          const fileName = `synced_video_${songTitle.replace(/[^a-zA-Z0-9.-]/g, '_')}_${Date.now()}.mp4`;
-          const uploadResult = await uploadToStorage(videoBuffer, req.user.uid, fileName, 'video/mp4');
-          finalVideoUrl = uploadResult.url;
-          logger.info('📤 Synced video uploaded to storage', { storagePath: uploadResult.path });
-          // Clean up local file
-          try { fs.unlinkSync(result.videoUrl); } catch {}
-        } catch (uploadErr) {
-          logger.warn('Synced video upload failed, returning local path', { error: uploadErr.message });
-        }
-      }
-
-      res.json({
-        success: true,
-        videoUrl: finalVideoUrl,
-        duration: result.duration,
-        bpm: result.bpm,
-        beats: result.beatCount,
-        segments: result.segments,
-        message: 'Music video generated successfully'
-      });
-    } else {
-      await refundCredits(req, 'synced video generation failed');
-      res.status(500).json({
-        success: false,
-        error: result.error,
-        details: result.details
-      });
-    }
-
   } catch (error) {
     logger.error('Synced video generation error', { error: error.message });
     await refundCredits(req, 'synced video generation failed');
-    res.status(500).json({
-      error: 'Video generation failed',
+    res.status(error.status || 500).json({
+      error: error.status ? error.message : 'Video generation failed',
       details: safeErrorDetail(error)
     });
   }
-});
+}
+
+app.post('/api/generate-synced-video', verifyFirebaseToken, requireAuth, generationLimiter, checkCreditsFor('video-synced'), handleMusicVideoGeneration);
+app.post('/api/music-video/replace', verifyFirebaseToken, requireAuth, generationLimiter, checkCreditsFor('video'), handleMusicVideoGeneration);
 
 /**
  * Video Job Status Endpoint (Test Version - No Auth Required)
@@ -12147,12 +12169,14 @@ app.get('/api/video-job-status/:jobId', verifyFirebaseToken, requireAuth, apiLim
       return res.status(403).json({ error: 'Not authorized to view this job' });
     }
 
+    res.set('Cache-Control', 'private, no-store');
     res.json({
       jobId,
       status: job.status,
       progress: job.status === 'completed' ? 100 : (job.status === 'failed' ? 0 : Math.min(90, Math.floor((Date.now() - job.createdAt) / 1000 / 2))),
       message: job.message,
       videoUrl: job.videoUrl || null,
+      ...(job.storyboard ? { storyboard: job.storyboard } : {}),
       duration: job.duration || null,
       bpm: job.bpm || null,
       beats: job.beats || null,

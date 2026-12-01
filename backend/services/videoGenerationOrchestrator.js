@@ -10,9 +10,11 @@ const fs = require('fs');
 const { spawnSync } = require('child_process');
 const { randomUUID } = require('node:crypto');
 const { analyzeWavFile, ensurePcmWav } = require('./beatDetectionService');
+const { downloadAudio: downloadPublicMedia } = require('./safeMediaDownload');
+const { compactStoryboard, scenePrompt } = require('./musicVideoStoryboard');
 const {
-  composeVideoWithBeats,
-  createBeatSyncedVideo,
+  planMusicVideoCuts,
+  renderMusicVideoEdit,
   getVideoMetadata,
   downloadFile
 } = require('./videoCompositionService');
@@ -365,10 +367,11 @@ async function generateSyncedMusicVideo(
   replicateKey,
   logger,
   imageUrl = null,
-  videoUrl = null
+  videoUrl = null,
+  direction = null
 ) {
   const tempRoot = path.join(__dirname, '../../backend', 'temp');
-  let tempDir;
+  let tempDir, outputVideoPath;
   const outputDir = path.join(__dirname, '../../backend', 'videos');
   const pipelineStartedAt = Date.now();
   const phaseMs = {};
@@ -393,7 +396,7 @@ async function generateSyncedMusicVideo(
     let phaseStartedAt = Date.now();
     try {
       if (logger) logger.info('Downloading audio for sync...', { url: audioUrl.substring(0, 50) });
-      await downloadFile(audioUrl, localAudioPath);
+      await (direction ? downloadPublicMedia : downloadFile)(audioUrl, localAudioPath);
       phaseMs.audioDownload = durationMs(phaseStartedAt);
     } catch (audioDlError) {
       phaseMs.audioDownload = durationMs(phaseStartedAt);
@@ -406,7 +409,7 @@ async function generateSyncedMusicVideo(
     phaseStartedAt = Date.now();
     let beatAnalysis;
     try {
-      beatAnalysis = analyzeWavFile(ensurePcmWav(localAudioPath, logger));
+      beatAnalysis = direction ? { beats: [] } : analyzeWavFile(ensurePcmWav(localAudioPath, logger));
     } catch (error) {
       beatAnalysis = { bpm: null, beats: [] };
       if (logger) logger.warn('Using timed cuts because no onsets could be analyzed', { error: error.message });
@@ -415,7 +418,11 @@ async function generateSyncedMusicVideo(
 
     const audioMetadata = await getVideoMetadata(localAudioPath, logger).catch(() => null);
     const audioDuration = Number(audioMetadata?.duration || beatAnalysis.duration);
-    const editDuration = audioDuration > 0 ? Math.min(requestedDuration, audioDuration) : requestedDuration;
+    const editDuration = direction ? direction.board.durationFrames / 30
+      : audioDuration > 0 ? Math.min(requestedDuration, audioDuration) : requestedDuration;
+    if (direction && (!audioDuration || Math.abs(editDuration - Math.min(240, audioDuration)) > 0.08)) {
+      throw errorWithCode('The master duration changed. Refresh the storyboard and try again.', 'STORYBOARD_CHANGED');
+    }
     const detectedBeats = beatAnalysis.source === 'detected' ? beatAnalysis.beats : [];
     const timelineSegments = Math.max(1, Math.ceil(editDuration / 6));
     // Video-01 regularly takes 90+ seconds per six-second shot. Generating
@@ -429,30 +436,37 @@ async function generateSyncedMusicVideo(
       generatedSegmentCount
     });
 
-    // Generate prompts for each segment (beat-aware)
-    const segmentPrompts = generateSegmentedPrompts(
-      videoPrompt,
-      generatedSegmentCount,
-      beatAnalysis.bpm,
-      logger
-    );
-
-    // Generate video segments
+    let board = direction?.board;
+    let sourceUrls;
+    let newSources = [];
     phaseStartedAt = Date.now();
-    const videoSegments = await generateVideoSegments(
-      segmentPrompts,
-      6,
-      replicateKey,
-      logger,
-      imageUrl,
-      videoUrl
-    );
+    if (!board) {
+      const prompts = generateSegmentedPrompts(videoPrompt, generatedSegmentCount, beatAnalysis.bpm, logger);
+      const shots = await generateVideoSegments(prompts, 6, replicateKey, logger, imageUrl, videoUrl);
+      sourceUrls = shots.map(shot => shot.url);
+    } else if (direction.replaceIndex != null) {
+      const selected = board.scenes[direction.replaceIndex];
+      const prompt = scenePrompt(videoPrompt, board, [selected]);
+      const [replacement] = await generateVideoSegments([prompt], 6, replicateKey, logger, board.referenceUrl);
+      const replacementIndex = board.sources.length;
+      board = { ...board, sources: [...board.sources, replacement.url], scenes: board.scenes.map((scene, index) =>
+        index === direction.replaceIndex ? { ...scene, source: replacementIndex } : scene) };
+      board = compactStoryboard(board);
+      sourceUrls = board.sources;
+      newSources = [sourceUrls.indexOf(replacement.url)];
+    } else {
+      const prompts = Array.from({ length: Math.min(2, board.scenes.length) }, (_, source) =>
+        scenePrompt(videoPrompt, board, board.scenes.filter(scene => scene.source === source)));
+      const shots = await generateVideoSegments(prompts, 6, replicateKey, logger, board.referenceUrl);
+      sourceUrls = shots.map(shot => shot.url);
+      newSources = sourceUrls.map((_, index) => index);
+    }
     phaseMs.sourceShots = durationMs(phaseStartedAt);
 
     // Step 3: Compose video with beat sync
     if (logger) logger.info('Step 3: Composing video with beat sync...');
     
-    const outputVideoPath = path.join(
+    outputVideoPath = path.join(
       outputDir,
       `music-video_${randomUUID()}.mp4`
     );
@@ -460,12 +474,12 @@ async function generateSyncedMusicVideo(
     // Download video segments for local composition
     const downloadedSourceSegments = [];
     phaseStartedAt = Date.now();
-    for (let i = 0; i < videoSegments.length; i++) {
+    for (let i = 0; i < sourceUrls.length; i++) {
       const segPath = path.join(tempDir, `segment_${i}_${Date.now()}.mp4`);
       
       try {
-        if (logger) logger.info(`Downloading segment ${i + 1}/${videoSegments.length}...`);
-        await downloadFile(videoSegments[i].url, segPath);
+        if (logger) logger.info(`Downloading segment ${i + 1}/${sourceUrls.length}...`);
+        await (direction ? downloadPublicMedia : downloadFile)(sourceUrls[i], segPath);
         
         downloadedSourceSegments.push({ path: segPath });
       } catch (dlError) {
@@ -478,7 +492,12 @@ async function generateSyncedMusicVideo(
     }
     phaseMs.segmentDownloads = durationMs(phaseStartedAt);
 
-    const scenes = planMusicVideoCuts(editDuration, detectedBeats, downloadedSourceSegments.length);
+    let previousEnd = 0;
+    const scenes = board ? board.scenes.map(scene => {
+      const frames = scene.endFrame - previousEnd;
+      previousEnd = scene.endFrame;
+      return { ...scene, frames, cutAtMs: Math.round(scene.endFrame * 1000 / 30) };
+    }) : planMusicVideoCuts(editDuration, detectedBeats, downloadedSourceSegments.length);
     phaseStartedAt = Date.now();
     let finalVideoUrl;
     try {
@@ -504,7 +523,14 @@ async function generateSyncedMusicVideo(
     }
     phaseMs.metadata = durationMs(phaseStartedAt);
 
+    let persistedBoard;
+    if (board) {
+      const savedSources = [...sourceUrls];
+      for (const i of newSources) savedSources[i] = await direction.storeSource(downloadedSourceSegments[i].path);
+      persistedBoard = compactStoryboard({ ...board, sources: savedSources });
+    }
     const result = {
+      ...(persistedBoard ? { storyboard: persistedBoard } : {}),
       success: true,
       quality: 'complete',
       videoUrl: finalVideoUrl,
@@ -514,7 +540,7 @@ async function generateSyncedMusicVideo(
       beatCount: detectedBeats.length,
       cutTimesMs: scenes.slice(0, -1).map(scene => scene.cutAtMs),
       segments: scenes.length,
-      generatedSegments: videoSegments.length,
+      generatedSegments: board ? newSources.length : sourceUrls.length,
       metadata,
       ...(metadataWarning ? { metadataWarning } : {}),
       phaseMs,
@@ -537,6 +563,7 @@ async function generateSyncedMusicVideo(
       phaseMs,
       totalDurationMs: durationMs(pipelineStartedAt)
     };
+    if (outputVideoPath) await fs.promises.unlink(outputVideoPath).catch(() => {});
     if (logger) logger.error('Music video generation failed', failure);
     throw failure;
   } finally {

@@ -120,3 +120,40 @@
 }
 .project-studio-details::backdrop { background: rgb(0 0 0 / 45%); }
 .project-studio-details[open] { display: flex; flex-direction: column; gap: 18px; }
+
+.project-video-storyboard { display: grid; gap: .85rem; min-width: 0; }
+.project-video-storyboard button { min-height: 2.65rem; }
+.project-video-board, .project-video-promo, .project-video-result {
+  display: grid; gap: .85rem; padding: clamp(.7rem, 2.2vw, 1.15rem);
+  border: 1px solid var(--studio-border, #d8d5c9); border-radius: .85rem;
+  background: var(--studio-surface, #fbf8f1); min-width: 0;
+}
+.project-video-board h3, .project-video-promo h3, .project-video-board h4 { margin: 0; color: var(--studio-ink, #202724); }
+.project-video-board h3 { display: flex; align-items: center; justify-content: space-between; gap: .55rem; }
+.project-video-board h3 span, .project-video-scenes button span { font-variant-numeric: tabular-nums; opacity: .83; }
+.project-video-board p, .project-video-promo p { margin: .25rem 0 0; }
+.project-video-scenes { display: flex; overflow-x: auto; gap: .5rem; padding: .2rem .15rem .55rem; scroll-snap-type: x proximity; }
+.project-video-scenes button {
+  display: grid; justify-items: start; min-width: 6.5rem; flex: 0 0 auto;
+  border-radius: .65rem; padding: .55rem .7rem; scroll-snap-align: start;
+}
+.project-video-scenes button[aria-pressed="true"] {
+  border-color: var(--studio-sage, #566954); background: var(--studio-accent-soft, #f0ded2);
+  color: var(--studio-ink, #202724);
+}
+.project-video-scene, .project-video-look, .project-video-form-row {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  align-items: end; gap: .75rem; min-width: 0;
+}
+.project-video-scene h4 { align-self: center; }
+.project-video-look p { grid-column: 1 / -1; }
+.project-video-look img { width: 5rem; height: 5rem; object-fit: cover; border-radius: .5rem; }
+.project-video-board label, .project-video-promo label { display: grid; gap: .35rem; min-width: 0; }
+.project-video-board input, .project-video-board select, .project-video-promo input, .project-video-promo textarea {
+  inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; box-sizing: border-box; color: var(--studio-ink, #202724);
+  background: var(--studio-surface-2, var(--studio-surface, #fbf8f1)); border: 1px solid var(--studio-border, #d8d5c9);
+  border-radius: .55rem; padding: .5rem .65rem; font: inherit;
+}
+.project-video-board input[type="range"] { padding: .45rem 0; accent-color: var(--studio-sage, #566954); }
+.project-video-result video { display: block; width: 100%; max-height: 22rem; border-radius: .5rem; }
+.project-video-storyboard [role="alert"] { color: var(--studio-danger, #a6433a); }

@@ -8,6 +8,7 @@ const required = [
   ['partial segment failure is fatal', /PARTIAL_SEGMENT_FAILURE/],
   ['audio download failure is fatal', /AUDIO_DOWNLOAD_FAILED/],
   ['composition failure is fatal', /COMPOSITION_FAILED/],
+  ['the renderer and cut planner are imported', /const \{\s+planMusicVideoCuts,\s+renderMusicVideoEdit,[^}]+\} = require\('\.\/videoCompositionService'\)/],
   ['the final cut and master render together', /await renderMusicVideoEdit\(downloadedSourceSegments, localAudioPath, scenes, outputVideoPath\)/],
   ['complete outcome is explicit', /quality:\s*['"]complete['"]/],
   ['failed outcome is explicit', /quality:\s*['"]failed['"]/],

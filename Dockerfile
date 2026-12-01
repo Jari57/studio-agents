@@ -34,7 +34,7 @@ COPY --from=frontend-builder /app/frontend/dist ./public
 RUN npm prune --omit=dev
 
 FROM node:22-alpine
-RUN apk add --no-cache ffmpeg
+RUN apk add --no-cache ffmpeg font-dejavu
 WORKDIR /app/backend
 COPY --from=backend-builder /app/backend ./
 ENV NODE_ENV=production

@@ -129,3 +129,74 @@ test('starting another song resets an unassigned orchestrator session', async ({
   await createSong.click();
   await expect(brief).toBeEmpty();
 });
+
+test('storyboard queues an edit, replaces only the chosen scene, and exports captions', async ({ page }) => {
+  const initialBoard = {
+    durationFrames: 300, timing: 'onsets',
+    scenes: [
+      { endFrame: 120, source: 0, label: 'Intro', framing: 'Wide', direction: '' },
+      { endFrame: 240, source: 1, label: 'Hook', framing: 'Close-up', direction: '' },
+      { endFrame: 300, source: 0, label: 'Outro', framing: 'Wide', direction: '' },
+    ],
+  };
+  const requests: Array<{ endpoint: string; body: any }> = [];
+  let pending: { jobId: string; storyboard: any; videoUrl: string } | undefined;
+  await page.route('**/project-media/**', route => route.fulfill({
+    body: route.request().url().endsWith('.wav') ? testTone() : Buffer.from('fixture'),
+    contentType: route.request().url().endsWith('.wav') ? 'audio/wav' : 'video/mp4',
+  }));
+  await page.route('**/api/music-video/storyboard', route => route.fulfill({ json: { storyboard: initialBoard } }));
+  await page.route(/\/api\/(generate-synced-video|music-video\/replace)$/, async route => {
+    const endpoint = new URL(route.request().url()).pathname;
+    const body = route.request().postDataJSON();
+    requests.push({ endpoint, body });
+    const replace = endpoint.endsWith('/replace');
+    const jobId = replace ? 'replace-1' : 'release-1';
+    const sources = ['https://media.test/wide.mp4', 'https://media.test/close.mp4'];
+    const scenes = body.storyboard.scenes.map((scene: any, i: number) => !replace || i !== body.replaceIndex
+      ? scene : { ...scene, source: sources.length });
+    pending = { jobId, storyboard: { ...body.storyboard, scenes,
+      sources: replace ? [...sources, 'https://media.test/new.mp4'] : sources },
+      videoUrl: new URL('/project-media/', page.url()).href + jobId + '.mp4' };
+    await route.fulfill({ status: 202, json: { jobId } });
+  });
+  await page.route('**/api/video-job-status/*', route => route.fulfill({ json: { ...pending, status: 'completed' } }));
+  await page.route('**/api/music-video/promo', async route => {
+    requests.push({ endpoint: 'promo', body: route.request().postDataJSON() });
+    await route.fulfill({ contentType: 'video/mp4', body: 'promo bytes' });
+  });
+  await page.goto('/');
+  const mount = () => page.addScriptTag({ type: 'module', url: '/tests/fixtures/project-studio.jsx' });
+  await mount();
+  await page.locator('summary').filter({ hasText: 'Music video' }).click();
+  await page.getByRole('button', { name: 'Preview storyboard' }).click();
+  await expect(page.getByRole('heading', { name: 'Storyboard 0:10' })).toBeVisible();
+  await page.getByLabel('Shared look').fill('Blue hour, amber highlights');
+  await page.getByLabel('Framing').selectOption('Medium');
+  await page.getByLabel('Cut point in seconds').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.getByRole('button', { name: /Render music video/ }).click();
+  await page.getByRole('button', { name: 'Save video to project' }).click();
+  await expect(page.getByText('Video saved to this project.')).toBeVisible();
+  expect(requests[0].body.storyboard).toMatchObject({ look: 'Blue hour, amber highlights',
+    scenes: [{ endFrame: 121, framing: 'Medium' }, { endFrame: 240 }, { endFrame: 300 }] });
+
+  await page.reload();
+  await mount();
+  await page.getByRole('button', { name: /^Hook/ }).click();
+  await page.getByLabel('Shot direction').fill('Camera circles the singer.');
+  await page.getByRole('button', { name: /Replace scene 2/ }).click();
+  await page.getByRole('button', { name: 'Save video to project' }).click();
+  await expect(page.getByText('Video saved to this project.')).toBeVisible();
+  expect(requests[1]).toMatchObject({ endpoint: '/api/music-video/replace',
+    body: { replaceIndex: 1, storyboard: { scenes: [{ endFrame: 121 }, { direction: 'Camera circles the singer.' }, { endFrame: 300 }] } } });
+
+  await page.getByRole('button', { name: 'Vertical promo', exact: true }).click();
+  await page.getByLabel('Start (seconds)').fill('2');
+  await page.getByLabel('Length (seconds)').fill('5');
+  await page.getByLabel('Captions').fill('Edited caption');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download vertical MP4' }).click();
+  expect((await download).suggestedFilename()).toBe('vertical-promo.mp4');
+  expect(requests[2]).toMatchObject({ endpoint: 'promo', body: { start: '2', duration: '5', captions: 'Edited caption' } });
+});

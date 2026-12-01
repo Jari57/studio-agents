@@ -28,14 +28,14 @@ function describeFfmpegError(err, stderr) {
 // aborted the whole beat-sync pass with "height not divisible by 2".
 const EVEN_DIMENSIONS_FILTER = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
 
-// Use ffmpeg-static as fallback when system ffmpeg is not on PATH
-try {
-  const ffmpegStatic = require('ffmpeg-static');
-  if (ffmpegStatic) {
-    ffmpeg.setFfmpegPath(ffmpegStatic);
-  }
-} catch (_e) {
-  // ffmpeg-static not installed — rely on system ffmpeg
+// The Railway image includes FFmpeg, its subtitle filter, and a bundled font.
+if (fs.existsSync('/usr/bin/ffmpeg')) {
+  ffmpeg.setFfmpegPath('/usr/bin/ffmpeg');
+} else {
+  try {
+    const ffmpegStatic = require('ffmpeg-static');
+    if (ffmpegStatic) ffmpeg.setFfmpegPath(ffmpegStatic);
+  } catch (_error) { /* fall back to PATH */ }
 }
 
 /**
@@ -212,7 +212,8 @@ async function renderMusicVideoEdit(shots, audioPath, scenes, outputPath) {
     filters.push(`[${source}:v]${normalize},tpad=stop_mode=clone:stop_duration=6${split}${labels}`);
   });
   scenes.forEach((scene, i) => {
-    filters.push(`[shot${i}]trim=end_frame=${scene.frames},setpts=PTS-STARTPTS[scene${i}]`);
+    const zoom = scene.framing === 'Close-up' ? ',crop=1088:612,scale=1280:720' : scene.framing === 'Medium' ? ',crop=1216:684,scale=1280:720' : '';
+    filters.push(`[shot${i}]trim=end_frame=${scene.frames},setpts=PTS-STARTPTS${zoom},setsar=1[scene${i}]`);
   });
   const sceneInputs = scenes.map((_, i) => `[scene${i}]`).join('');
   filters.push(`${sceneInputs}concat=n=${scenes.length}:v=1:a=0[edit]`);
@@ -230,6 +231,38 @@ async function renderMusicVideoEdit(shots, audioPath, scenes, outputPath) {
         fs.unlink(outputPath, () => {});
         reject(new Error(describeFfmpegError(err, stderr)));
       })
+      .run();
+  });
+}
+
+const assTime = seconds => {
+  const hundredths = Math.round(seconds * 100);
+  const minutes = Math.floor(hundredths / 6000);
+  const rest = hundredths % 6000;
+  return '0:' + String(minutes).padStart(2, '0') + ':' + (rest / 100).toFixed(2).padStart(5, '0');
+};
+
+function renderVerticalPromo(input, output, { start, duration, captions }) {
+  const filters = ['scale=720:1280:force_original_aspect_ratio=increase:force_divisible_by=2', 'crop=720:1280', 'setsar=1'];
+  if (captions.length) {
+    const captionFile = path.join(path.dirname(output), 'captions.ass');
+    const header = '[Script Info]\nScriptType: v4.00+\nPlayResX: 720\nPlayResY: 1280\nWrapStyle: 0\n'
+      + '[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n'
+      + 'Style: Default,DejaVu Sans,44,&H00FFFFFF,&H000000FF,&H00151515,&H50151515,-1,0,0,0,100,100,0,0,1,3,1,2,62,62,225,1\n'
+      + '[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n';
+    const step = duration / captions.length;
+    const events = captions.map((line, i) => 'Dialogue: 0,' + assTime(i * step) + ',' + assTime((i + 1) * step)
+      + ',Default,,0,0,0,,' + line.replace(/[{}\\\u0000-\u001f]/g, ' '));
+    fs.writeFileSync(captionFile, header + events.join('\n'));
+    const filename = captionFile.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\''");
+    filters.push("ass=filename='" + filename + "'");
+  }
+  return new Promise((resolve, reject) => {
+    ffmpeg(input).seekInput(start).duration(duration).videoFilters(filters)
+      .outputOptions(['-map 0:v:0', '-map 0:a:0', '-c:v libx264', '-preset fast', '-crf 20', '-pix_fmt yuv420p',
+        '-c:a aac', '-b:a 160k', '-movflags +faststart'])
+      .output(output).once('end', () => resolve(output))
+      .once('error', (error, _stdout, stderr) => reject(new Error(describeFfmpegError(error, stderr))))
       .run();
   });
 }
@@ -402,6 +435,7 @@ module.exports = {
   composeVideoWithBeats,
   planMusicVideoCuts,
   renderMusicVideoEdit,
+  renderVerticalPromo,
   createBeatSyncedVideo,
   normalizeVideo,
   getVideoMetadata,

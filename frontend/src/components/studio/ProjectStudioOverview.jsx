@@ -9,6 +9,7 @@ import VoiceReferencePlayer from '../VoiceReferencePlayer';
 import { readVoiceReferenceAudio } from '../../services/voiceReferenceAudio';
 import { auth } from '../../firebase';
 import ProjectTakeReview from './ProjectTakeReview';
+import ProjectVideoStoryboard from './ProjectVideoStoryboard';
 
 function AssetRow({ icon: Icon, title, available, defaultOpen, onToggle, children }) {
   return (
@@ -236,9 +237,12 @@ export default function ProjectStudioOverview({
             {video && <p>{media.mixedAudio && project.songSession?.videoSoundtrackUrl === media.mixedAudio
               ? 'Soundtrack uses the current master.'
               : 'This video’s soundtrack has not been confirmed against the current master.'}</p>}
-            {master && onRevise && <div className="project-studio-actions"><button type="button" onClick={() => onRevise('video')}>
-              {video ? 'Create video for current master' : 'Create music video'}
-            </button></div>}
+            {current?.master && onSave && <ProjectVideoStoryboard key={current.master}
+              project={project} soundtrack={current.master} playerSrc={master} video={video} cover={cover}
+              lyrics={lyrics} getHeaders={getHeaders} onSave={onSave} scope={sectionKey + ':video-job'} />}
+            {master && onRevise && <div className="project-studio-actions">
+              <button type="button" onClick={() => onRevise('video')}>Open video tools</button>
+            </div>}
           </AssetRow>
         </section>
         <section aria-labelledby="project-lyrics-heading">
