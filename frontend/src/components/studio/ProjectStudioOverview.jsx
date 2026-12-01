@@ -103,6 +103,10 @@ export default function ProjectStudioOverview({
         const file = event.target.files?.[0];
         event.target.value = '';
         if (!file) return;
+        if (!/^(audio|image|video)\//.test(file.type) || !file.size || file.size >= 50 * 1024 * 1024) {
+          toast.error('Choose a non-empty audio, image, or video file under 50 MB.');
+          return;
+        }
         let uploaded;
         void save(async () => {
           uploaded ||= await onUpload(file);
