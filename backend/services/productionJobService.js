@@ -86,6 +86,7 @@ function sanitizeSettings(settings) {
     personalReferenceId: boundedString(settings?.personalReferenceId, 150) || null,
     songStructure: boundedString(settings?.songStructure, 50),
     model: boundedString(settings?.model, 80),
+    performancePlanId: boundedString(settings?.performancePlanId, 32) || null,
     userLyrics: boundedString(settings?.userLyrics, 3500)
   };
 }

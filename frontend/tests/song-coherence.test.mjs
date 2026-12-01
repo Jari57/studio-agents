@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { replacedSongSource } from '../src/utils/songSession.mjs';
+import { lyricWritingInstruction, songsRepeatLyrics, songPerformancePlan } from '../src/utils/songwriting.mjs';
 import { vocalGenerationRequest } from '../src/utils/vocalGeneration.mjs';
 
 const orchestrator = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
@@ -48,4 +49,21 @@ test('the default song mix keeps the lead vocal primary and the beat tucked', ()
   assert.match(orchestrator, /useState\(0\.48\); \/\/ Leave room for a clear lead vocal/);
   assert.match(orchestrator, /useState\('vocal-focus'\); \/\/ Clear vocals are the primary default/);
   assert.match(orchestrator, /Vocal clarity is primary by default/);
+});
+
+test('the writing and vocal render share a take plan that survives resume', () => {
+  const run = songPerformancePlan('fresh-song');
+  const next = songPerformancePlan('fresh-song', { previousId: run.id });
+  assert.notEqual(run.id, next.id);
+  assert.notEqual(run.lyrics, next.lyrics);
+  assert.notEqual(run.music, next.music);
+  assert.equal(songPerformancePlan('recovered-job', { savedId: run.id, previousId: run.id }), run);
+  const rewrite = lyricWritingInstruction({ performance: run.lyrics, previousLyrics: 'Repeat this line' });
+  assert.ok(rewrite.includes(run.lyrics));
+  assert.ok(rewrite.includes('Previous draft to avoid repeating'));
+  assert.equal(songsRepeatLyrics('[Hook]\nStay near!', '[Chorus]\nStay near.'), true);
+  assert.equal(songsRepeatLyrics('Stay near', 'Let go'), false);
+  assert.match(orchestrator, /performance: performancePlan\?\.lyrics/);
+  assert.match(orchestrator, /useCheckpointKey: true, performancePlan/);
+  assert.match(orchestrator, /performanceDirection: takePlan\?\.music/);
 });

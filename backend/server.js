@@ -5156,6 +5156,8 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
       backingTrackUrl = null, // Backing track for vocal mixing (optional)
       referenceSongUrl = null, // Reference song for tone/warmth/vibe matching
       musicalDirection = null, // Shared beat/arrangement brief for a coherent song
+      performanceStyle = null,
+      performanceDirection = null,
       mood = null,
       songStructure = null,
       preferredProvider = null // Lock to a specific provider for consistency (suno, elevenlabs-premium, bark-singing, etc.)
@@ -5398,7 +5400,8 @@ app.post('/api/generate-speech', verifyFirebaseToken, requireAuthForPersonalVoic
       try {
         const settings = {
           lyrics: cleanedPrompt, style, genre, language, rapStyle, duration,
-          bpm: req.body.bpm, musicalDirection: [musicalDirection, refSongAnalysis ? `Reference qualities (secondary to the artist brief): ${Object.values(refSongAnalysis).join('. ')}` : ''].filter(Boolean).join('. '), mood, songStructure,
+          bpm: req.body.bpm, musicalDirection, performanceStyle, performanceDirection,
+          referenceDirection: refSongAnalysis ? Object.values(refSongAnalysis).join('. ') : '', mood, songStructure,
         };
         const progress = stage => emit('vocals', stage);
         const generated = shortVoiceSong

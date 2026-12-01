@@ -22,7 +22,7 @@ import StudioOutputActions from './StudioOutputActions';
 import './StudioOrchestratorTheme.css';
 import { packageSoundtrack, productionJobMatchesProject, recoveredProductionSummary, restoreProductionSteps } from '../utils/productionRecovery.mjs';
 import { quickProductionPlan, quickBriefPreferences, songLyricStructure, generatedVocalExcerpt, musicalStageLabel, songDirectionBrief, recoveryOfferVisible, quickSongJourney } from '../utils/quickSongFlow.mjs';
-import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics } from '../utils/songwriting.mjs';
+import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics, songsRepeatLyrics, songPerformancePlan } from '../utils/songwriting.mjs';
 import { LATIN_SONG_GENRES, LATIN_GENRE_PRESETS, detectLatinGenre } from '../utils/latinGenres.mjs';
 import { collectProjectExport, downloadVerifiedMedia } from '../utils/projectExport.mjs';
 import { songSessionState, songStateSignature, mixStateSignature, authoritativeMaster, recoverSongPerformance, replacedSongSource, soundtrackChanged } from '../utils/songSession.mjs';
@@ -2468,6 +2468,7 @@ export default function StudioOrchestratorV2({
   const productionJobIdRef = useRef(null);
   const productionVideoJobRef = useRef(null);
   const productionRunKeyRef = useRef(null);
+  const lastSongPlanRef = useRef(existingProject?.assets?.find(asset => asset?.settings?.performancePlanId)?.settings?.performancePlanId);
   const productionJobRevisionRef = useRef(0);
   const productionJobCheckpointRef = useRef(null);
   const productionRecoveryCheckedRef = useRef(false);
@@ -3556,6 +3557,11 @@ export default function StudioOrchestratorV2({
       toast.error(`Shorten your supplied lyrics to ${lyricLimit} characters or clear them to let Studio write them.`);
       return;
     }
+    const performancePlan = outputFormat === 'music' && creatorMode !== 'creator'
+      ? songPerformancePlan(resumeJob?.id || crypto.randomUUID(), {
+        savedId: resumeJob?.settings?.performancePlanId, previousId: resumeJob ? undefined : lastSongPlanRef.current,
+      }) : null;
+    if (performancePlan) lastSongPlanRef.current = performancePlan.id;
     let freshGeneration = false;
 
     // If there's existing unsaved content, prompt user to save or clear first
@@ -3695,6 +3701,7 @@ export default function StudioOrchestratorV2({
             personalReferenceId,
             songStructure,
             model,
+            performancePlanId: performancePlan?.id,
             userLyrics: suppliedLyrics
           },
           steps,
@@ -3812,7 +3819,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             }) : {
               prompt: writingSongLyrics ? songIdea : `Create ${slotConfig.title.toLowerCase()} content for: "${songIdea}"`,
               systemInstruction: writingSongLyrics ? lyricWritingInstruction({
-                genre: style, language, bpm: projectBpm,
+                genre: style, language, bpm: projectBpm, performance: performancePlan?.lyrics,
                 arrangement: voiceSource === 'personal' && includeVocals && !shortVoiceSong
                   ? 'Write one complete short verse and hook using at most 400 characters, including section labels.'
                   : songLyricStructure(duration, songStructure),
@@ -4075,7 +4082,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       } else if (requestedScope.vocals && lyricsForVocals && (freshGeneration || !alreadyHasVocals)) {
         devLog('[Pipeline] Starting vocal generation with beat URL for mixing');
         updatePipelineStep('vocals', 'active');
-        const vocalCreated = await handleGenerateVocals(lyricsForVocals, { useCheckpointKey: true });
+        const vocalCreated = await handleGenerateVocals(lyricsForVocals, { useCheckpointKey: true, performancePlan });
         // Mark done only if vocals were actually produced (handleGenerateVocals returns early on auth fail)
         if (vocalCreated && (mediaUrlsRef.current.vocals || mediaUrlsRef.current.lyricsVocal) && mediaDurabilityRef.current.vocals !== false) {
           updatePipelineStep('vocals', 'done');
@@ -4280,8 +4287,13 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     if (!agent) return;
 
     setGeneratingSlots(prev => ({ ...prev, [slot]: true }));
-    setOutputs(prev => ({ ...prev, [slot]: null }));
+
     
+    const rewritesSongLyrics = slot === 'lyrics' && outputFormat === 'music' && creatorMode !== 'creator';
+    const previousLyrics = rewritesSongLyrics ? outputsRef.current.lyrics || outputs.lyrics : null;
+    if (!rewritesSongLyrics) setOutputs(prev => ({ ...prev, [slot]: null }));
+    const performancePlan = rewritesSongLyrics
+      ? songPerformancePlan(crypto.randomUUID(), { previousId: lastSongPlanRef.current }) : null;
     try {
       const headers = await getHeaders();
       const slotConfig = GENERATOR_SLOTS.find(s => s.key === slot);
@@ -4296,7 +4308,13 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           language, model: modelId, referenceUrl: visualDnaUrl, context: outputsRef.current.lyrics
         }) : {
           prompt: `Create fresh ${slotConfig.title.toLowerCase()} content for: "${songIdea}"`,
-          systemInstruction: creatorMode === 'creator'
+          systemInstruction: rewritesSongLyrics ? lyricWritingInstruction({
+            genre: style, language, bpm: projectBpm, performance: performancePlan.lyrics,
+            arrangement: voiceSource === 'personal' && !shortVoiceSong
+              ? 'Write one verse and hook using at most 400 characters, including section labels.'
+              : songLyricStructure(duration, songStructure),
+            previousLyrics,
+          }) : creatorMode === 'creator'
             ? `You are ${agent.name}. Create NEW and DIFFERENT content for a ${style} project about: "${songIdea}". Be creative and fresh. This is for content creators — optimize for social media, YouTube, podcasts, and marketing.
           ${(slot !== 'lyrics' && outputs.lyrics) ? `HERE IS THE CURRENT SCRIPT - USE IT FOR CONTEXT: "${outputs.lyrics.substring(0, 500)}"` : ''}
           ${slot === 'lyrics' ? 'Write ONLY the script with clear section labels like [Hook], [Intro], [Section], [CTA], [Outro]. No intro fluff.' : ''}
@@ -4320,6 +4338,15 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       }
 
       if (response.ok) {
+        if (rewritesSongLyrics) {
+          const lyrics = readGeneratedLyrics(data.output);
+          if (!lyrics) throw new Error(LYRIC_FORMAT_ERROR);
+          if (songsRepeatLyrics(lyrics, previousLyrics)) {
+            toast.error('The writer repeated the previous lyrics. Your existing lyrics and audio are still available.', { id: 'orch-regen' });
+            return;
+          }
+          data.output = lyrics;
+        }
         setOutputs(prev => ({ ...prev, [slot]: data.output }));
         outputsRef.current[slot] = data.output;
         toast.success(`${slotConfig.title} regenerated!`);
@@ -4329,7 +4356,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           // Re-generate vocals with updated lyrics (if beat audio available)
           try {
             toast.loading('Re-generating vocals with new lyrics...', { id: 'regen-lyrics' });
-            const regenerated = await handleGenerateVocals(data.output);
+            const regenerated = await handleGenerateVocals(data.output, { performancePlan });
             if (!regenerated) throw new Error('The new vocal take did not finish.');
             toast.success('Vocals regenerated with new lyrics!', { id: 'regen-lyrics' });
           } catch (vocalErr) {
@@ -4372,7 +4399,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       }
     } catch (regenErr) {
       console.error('[Orchestrator] Regeneration error:', regenErr);
-      toast.error('Regeneration failed', { id: 'orch-regen' });
+      toast.error(rewritesSongLyrics && regenErr.message === LYRIC_FORMAT_ERROR ? LYRIC_FORMAT_ERROR : 'Regeneration failed', { id: 'orch-regen' });
     } finally {
       setGeneratingSlots(prev => ({ ...prev, [slot]: false }));
     }
@@ -4614,7 +4641,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     return saved === true;
   }
 
-  const handleGenerateVocals = async (directInput = null, { useCheckpointKey = false, alternate = false } = {}) => {
+  const handleGenerateVocals = async (directInput = null, { useCheckpointKey = false, alternate = false, performancePlan = null } = {}) => {
     if (vocalCreationInFlightRef.current) return false;
     if (alternate && (isGenerating || savingProjectRef.current || unsavedAlternateVocal)) return false;
     const requestedProjectId = activeVocalProjectRef.current;
@@ -4636,11 +4663,17 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       return false;
     }
     try {
+      const takePlan = outputFormat === 'music' ? performancePlan || songPerformancePlan(crypto.randomUUID(), {
+        previousId: lastSongPlanRef.current,
+      }) : null;
+      if (takePlan) lastSongPlanRef.current = takePlan.id;
       const request = vocalGenerationRequest({
         prompt: lyricsText, style: selection.voiceStyle, voiceSource: selection.voiceSource,
         rapStyle, genre: genre || style.toLowerCase().split('/')[0].trim(), language,
         duration: (shortVoiceSong ? duration : actualBeatDurationRef.current || duration) || 120, bpm: projectBpm,
-        quality: vocalQuality, outputFormat, musicalDirection: outputsRef.current.audio || outputs.audio || songIdea,
+        quality: vocalQuality, outputFormat,
+        musicalDirection: songIdea || outputsRef.current.audio || outputs.audio,
+        performanceDirection: takePlan?.music,
         mood, songStructure, personalLyricsExcerpt: vocalLyricsExcerpt, personalReferenceId, shortVoiceSong,
         speakerUrl: voiceSampleUrl, elevenLabsVoiceId: clonedVoiceId || elevenLabsVoiceId,
         referenceSongUrl: selection.voiceSource === 'studio' ? referenceSongUrl || null : null,
@@ -4664,7 +4697,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         }
         const take = vocalTakeAsset(data, {
           id: `vocal-${data.performanceId || crypto.randomUUID()}`, title: 'Alternate vocal take', content: request.prompt,
-          settings: { ...request, voiceSource: selection.voiceSource, voiceStyle: selection.voiceStyle, shortVoiceSong,
+          settings: { ...request, voiceSource: selection.voiceSource, voiceStyle: selection.voiceStyle, shortVoiceSong, performancePlanId: takePlan?.id,
             voiceSampleUrl, voiceSampleName: singingLibrary.references.find(reference => reference.id === personalReferenceId)?.name || null },
         });
         toast.dismiss('gen-vocals');
@@ -4696,7 +4729,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         content: request.prompt, settings: { ...request, voiceSource: selection.voiceSource,
           voiceStyle: selection.voiceStyle,
           personalLyricsExcerpt: selection.voiceSource === 'personal' && !shortVoiceSong ? request.prompt : personalLyricsExcerpt,
-          shortVoiceSong } });
+          shortVoiceSong, performancePlanId: takePlan?.id } });
       generatedVocalAssetRef.current = vocalAsset;
       let saved = data.isDurable !== false;
       if (!saved) lastAudioErrorRef.current = 'The vocal was created but could not be saved to cloud storage. Download it before closing.';

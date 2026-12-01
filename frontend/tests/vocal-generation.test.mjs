@@ -228,3 +228,12 @@ test('shared transport makes one request and reports the provider failure withou
     ok: true, json: async () => ({ audioUrl: result.audioUrl, performanceType: 'spoken-vocal' }),
   }) }), /speech instead/);
 });
+
+test('musical presets keep the requested groove and carry distinct performance intent', () => {
+  const melody = vocalGenerationRequest({ prompt: '[Hook]\nHold the line', style: 'singer-female-pop', genre: 'bachata',
+    performanceDirection: 'Start behind the beat' });
+  assert.equal(melody.genre, 'bachata');
+  assert.equal(melody.performanceStyle, 'singer-female-pop');
+  assert.equal(melody.performanceDirection, 'Start behind the beat');
+  assert.equal(vocalGenerationRequest({ prompt: 'A fresh line', style: 'rapper-young' }).performanceStyle, 'rapper-young');
+});

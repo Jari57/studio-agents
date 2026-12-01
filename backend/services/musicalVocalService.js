@@ -63,7 +63,23 @@ async function separateVocal(audio, run, emit = () => {}) {
   return (await separateSongStems(audio, run, emit)).vocalUrl;
 }
 
-async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, duration, bpm, musicalDirection, mood, songStructure, soloLead = false }, run, emit = () => {}) {
+const performerDirections = new Map([
+  ['singer', 'Natural mid-range melodic lead with clear vowels and controlled dynamics.'],
+  ['singer-female', 'Warm soulful lead, chest-register verse, expressive round vowels and a lifted hook.'],
+  ['singer-pop', 'Bright focused tone, clean syncopated attacks and a clear melodic lift.'],
+  ['singer-female-pop', 'Clear bright lead with nimble rhythmic entrances, open high notes and crisp hook phrasing.'],
+  ['rapper', 'Deep centered tone, firm consonants and a controlled, confident pocket.'],
+  ['rapper-melodic', 'Smooth melodic rap; switch between clipped rhythmic lines and pitched phrase endings.'],
+  ['rapper-young', 'Lighter forward tone, nimble triplet bursts and intentional half-time pauses.'],
+  ['rapper-female', 'Bold resonant tone and sharply articulated rhythmic accents.'],
+  ['rapper-female-melodic', 'Resonant melodic rap with syncopated lines and a sung hook.'],
+]);
+
+function briefFragment(value, limit) {
+  return typeof value === 'string' ? value.trim().slice(0, limit) : '';
+}
+
+async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, duration, bpm, musicalDirection, performanceStyle, performanceDirection, referenceDirection, mood, songStructure, soloLead = false }, run, emit = () => {}) {
   if (typeof lyrics !== 'string' || !lyrics.trim() || lyrics.length > 3500) {
     const error = new Error('Musical vocals require 1–3500 characters of lyrics. Shorten the lyrics and retry.');
     error.status = 422;
@@ -71,20 +87,30 @@ async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, 
   }
   const tempo = Number(bpm);
   const latinProfile = latinGenreProfile(genre);
+  const selectedPerformer = performerDirections.has(performanceStyle) ? performanceStyle : style;
   const rapDelivery = latinProfile
     ? /^(?:dembow|dembo)$/i.test(genre.trim())
-    : /\b(?:rap|hip[- ]?hop|trap|drill|boom[- ]?bap|phonk)\b/i.test(genre || '') || /^rapper/i.test(style || '');
+    : /^rapper/i.test(selectedPerformer || '') || (!/^singer/i.test(selectedPerformer || '')
+      && /\b(?:rap|hip[- ]?hop|trap|drill|boom[- ]?bap|phonk)\b/i.test(genre || ''));
   const delivery = rapDelivery
-    ? 'Perform verses in a clear rhythmic pocket with intentional rests and accents against the drums. Give the hook a repeatable pitched or rhythmic motif. Keep consonants clear and avoid a spoken recital.'
-    : 'Sing a defined melody with intentional breaths and clear vowels. Keep verses intimate, then lift the hook with a repeatable melody and sustained notes at phrase endings.';
-  const direction = [genre, soloLead ? 'One clear solo lead. Keep the guide vocal free of overlapping singers, vocal doubles, and sung harmonies.' : style, rapDelivery ? rapStyle : '', mood, songStructure,
-    `Language: ${language || 'English'}`,
-    Number.isFinite(tempo) && tempo >= 40 && tempo <= 240 ? `${tempo} BPM` : '',
-    `Create one complete, coherent song performance. Make the lead vocal the primary focus: clearly intelligible, present, melodic, rhythmically locked to the instrumental, and emotionally performed. ${soloLead ? '' : 'Use supportive harmonies that never mask the lead. '}Keep the instrumental beneath the vocal with space in the midrange. Original vocalist, melodic or rhythmic delivery appropriate to the genre, and an arrangement written around the supplied lyrics. Perform the supplied lyrics; no spoken introduction. Target approximately ${duration || 120} seconds.`,
+    ? 'Use a clear rhythmic pocket with rests and drum accents. Give the hook a repeatable pitched or rhythmic motif. Keep consonants clear and avoid a spoken recital.'
+    : 'Sing a defined melody with intentional breaths and a repeatable hook.';
+  const artistBrief = briefFragment(musicalDirection, 440);
+  const take = briefFragment(performanceDirection, 210);
+  const reference = briefFragment(referenceDirection, 130);
+  const direction = [
+    [briefFragment(genre, 45), 'Language: ' + (briefFragment(language, 30) || 'English'),
+      Number.isFinite(tempo) && tempo >= 40 && tempo <= 240 ? tempo + ' BPM' : '',
+      briefFragment(mood, 30), briefFragment(songStructure, 32)].filter(Boolean).join(' · '),
+    artistBrief && 'Artist brief (prioritize): ' + artistBrief,
+    soloLead ? 'One clear solo lead with a dry, close-mic tone. No doubles or sung harmonies.' : performerDirections.get(selectedPerformer),
+    latinProfile && latinProfile.instrumental + (soloLead ? '' : '. Vocal arrangement: ' + latinProfile.vocal),
+    take && 'Take direction (adapt to the genre and chosen voice): ' + take,
+    rapDelivery && rapStyle && 'Rap phrasing: ' + briefFragment(rapStyle, 30),
+    'Create one coherent song with the lead vocal the primary focus. Follow the lyric stresses with drum accents, leave space on busy lines, and use fills in vocal gaps. Let the verse and hook contrast. Perform the supplied lyrics; no spoken introduction. Target approximately ' + (duration || 120) + ' seconds.',
     delivery,
-    soloLead ? 'Keep the lead centered with a dry, close-mic tone. Avoid strong tuning, effects, or long reverb tails that will smear the conversion.' : 'Keep the lead centered and forward. Reserve doubles or harmonies for hook accents and leave gaps for the lead phrasing. Avoid heavy tuning, washed-out reverb and ad-libs over the lyric.',
-    latinProfile ? `${latinProfile.instrumental}${soloLead ? '' : `. Vocal arrangement: ${latinProfile.vocal}`}` : '',
-    typeof musicalDirection === 'string' ? musicalDirection.trim() : '',
+    soloLead ? '' : 'Use supportive harmonies that never mask the lead. Reserve doubles for hook accents.',
+    reference && 'Secondary style reference: ' + reference,
   ].filter(Boolean).join('. ').slice(0, 2000);
   emit('generating-musical-performance');
   let song;

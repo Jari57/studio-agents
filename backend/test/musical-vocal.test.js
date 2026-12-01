@@ -149,3 +149,28 @@ test('My Voice renders a playable master with real FFmpeg and rejects a truncate
   assert.ok(Math.abs(decoded.length / 88200 - 21) < 0.08);
   await assert.rejects(renderShortVoiceSong(tone(220, 6), guide, accompaniment), /did not retain/);
 });
+
+test('selected performer, current brief and take phrasing reach the same MiniMax performance', async () => {
+  const prompts = [];
+  for (const performanceStyle of ['rapper-melodic', 'rapper-young']) {
+    await generateMusicalVocal({
+      ...brief, style: 'rapper', genre: 'Modern Hip-Hop', performanceStyle,
+      musicalDirection: 'Rain taps the ticket machine. Sparse kick and no synth washes. '.repeat(80),
+      performanceDirection: 'Let the snare answer the clipped verse. Keep the bass under the stretched hook.',
+    }, async (model, input) => {
+      if (model === SONG_MODEL) {
+        prompts.push(input.prompt);
+        assert.equal(input.lyrics, brief.lyrics);
+        return 'https://example.test/song.mp3';
+      }
+      return { vocals: 'https://example.test/vocals.mp3', other: 'https://example.test/beat.mp3' };
+    });
+  }
+  for (const prompt of prompts) {
+    assert.match(prompt, /Rain taps the ticket machine/);
+    assert.match(prompt, /Let the snare answer the clipped verse/);
+    assert.match(prompt, /Follow the lyric stresses with drum accents/);
+  }
+  assert.match(prompts[0], /pitched phrase endings/);
+  assert.match(prompts[1], /triplet bursts/);
+});

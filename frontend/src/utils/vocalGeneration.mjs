@@ -13,9 +13,10 @@ export function vocalGenerationRequest(options = {}) {
     'singer-female-pop': 'singer-female' })[selectedStyle] || selectedStyle;
   request.rapStyle = selectedStyle.includes('melodic') ? 'melodic'
     : selectedStyle === 'rapper-young' ? 'trap' : options.rapStyle || 'melodic';
-  request.genre = selectedStyle.includes('pop') ? 'pop' : options.genre || 'hip-hop';
+  request.genre = options.genre || (selectedStyle.includes('pop') ? 'pop' : 'hip-hop');
   request.outputFormat = options.outputFormat || 'music';
   const musical = request.outputFormat === 'music' || /singer|rapper/.test(request.style) || !!options.backingTrackUrl;
+  if (musical) request.performanceStyle = selectedStyle;
   request.isPersonalVoice = options.isPersonalVoice === true || options.voiceSource === 'personal' || selectedStyle === 'cloned';
   const personalAudition = request.isPersonalVoice && musical && !options.shortVoiceSong;
   request.prompt = String(personalAudition
