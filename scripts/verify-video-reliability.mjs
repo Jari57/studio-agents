@@ -8,7 +8,7 @@ const required = [
   ['partial segment failure is fatal', /PARTIAL_SEGMENT_FAILURE/],
   ['audio download failure is fatal', /AUDIO_DOWNLOAD_FAILED/],
   ['composition failure is fatal', /COMPOSITION_FAILED/],
-  ['beat sync failure is fatal', /BEAT_SYNC_FAILED/],
+  ['the final cut and master render together', /await renderMusicVideoEdit\(downloadedSourceSegments, localAudioPath, scenes, outputVideoPath\)/],
   ['complete outcome is explicit', /quality:\s*['"]complete['"]/],
   ['failed outcome is explicit', /quality:\s*['"]failed['"]/],
   ['phase timing is emitted', /phaseMs/],
