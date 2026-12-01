@@ -240,10 +240,7 @@ function parseWavFile(filePath) {
             }
           } else if (bitDepth === 24) {
             for (let ch = 0; ch < channels; ch++) {
-              const byte1 = buffer[offset + i + ch * 3];
-              const byte2 = buffer[offset + i + ch * 3 + 1];
-              const byte3 = buffer[offset + i + ch * 3 + 2];
-              const sample = (byte3 << 16) | (byte2 << 8) | byte1;
+              const sample = buffer.readIntLE(offset + i + ch * 3, 3);
               audioData[sampleIndex++] = sample / 8388608;
             }
           }
