@@ -31,22 +31,25 @@ function monoSample({ wav, start }, frame) {
   return (wav.readIntLE(offset, 3) + wav.readIntLE(offset + 3, 3)) / 16777216;
 }
 
-function windowLag(master, beat, vocal, start, frames) {
+function windowLag(master, beat, vocal, start, frames, emphasizeTransients = false) {
+  const sample = emphasizeTransients
+    ? (pcm, frame) => monoSample(pcm, frame) - monoSample(pcm, frame - 4)
+    : monoSample;
   // Compare a sparse waveform from the master to every possible sample delay.
   // The search is bounded, even when the source audio is several minutes long.
-  const stride = Math.floor(frames / 384);
+  const stride = emphasizeTransients ? 11 : Math.floor(frames / 384);
   const reference = new Float32Array(Math.ceil(frames / stride));
   const mixture = new Float32Array(frames + 2 * MAX_LAG);
   let referencePower = 0;
   for (let i = 0; i < reference.length; i++) {
-    const value = monoSample(master, start + i * stride);
+    const value = sample(master, start + i * stride);
     reference[i] = value;
     referencePower += value * value;
   }
-  if (referencePower / reference.length < 0.00001) return null;
+  if (referencePower / reference.length < (emphasizeTransients ? 0.0000001 : 0.00001)) return null;
   for (let i = 0; i < mixture.length; i++) {
     const frame = start - MAX_LAG + i;
-    mixture[i] = monoSample(beat, frame) + monoSample(vocal, frame);
+    mixture[i] = sample(beat, frame) + sample(vocal, frame);
   }
 
   const scores = new Float32Array(2 * MAX_LAG + 1);
@@ -68,11 +71,11 @@ function windowLag(master, beat, vocal, start, frames) {
     }
   }
 
-  if (best < 0.9) return null;
+  if (best < (emphasizeTransients ? 0.82 : 0.9)) return null;
   // A repeating tone or loop can match at multiple delays. Require a distinct
   // peak rather than trimming according to whichever candidate won by noise.
   for (let index = 0; index < scores.length; index++) {
-    if (Math.abs(index - bestIndex) > 48 && scores[index] > best - 0.035) return null;
+    if (Math.abs(index - bestIndex) > 48 && scores[index] > best - (emphasizeTransients ? 0.12 : 0.035)) return null;
   }
   return bestIndex - MAX_LAG;
 }
@@ -96,23 +99,36 @@ function shiftWave({ wav, start, frames }, lag) {
   return Buffer.concat([prefix, ...audio, wav.subarray(end)]);
 }
 
+function sharedLag(master, beat, vocal, emphasizeTransients = false) {
+  // Older rendered masters can have different levels or EQ. Their sharp
+  // waveform features still provide timing evidence when the full waveform
+  // is inconclusive. Require more independent windows for this fallback.
+  const windowCount = emphasizeTransients ? 11 : WINDOW_COUNT;
+  const preRoll = emphasizeTransients ? 4 : 0;
+  const usable = Math.min(master.frames, beat.frames, vocal.frames) - 2 * MAX_LAG - preRoll;
+  const frames = Math.min(Math.floor(SAMPLE_RATE * (emphasizeTransients ? 0.35 : 0.75)), Math.floor(usable / windowCount));
+  if (frames < SAMPLE_RATE / 5) return null;
+  const delays = [];
+  for (let i = 0; i < windowCount; i++) {
+    const portion = (i + (emphasizeTransients ? 0.5 : 0)) / (emphasizeTransients ? windowCount : windowCount - 1);
+    const start = MAX_LAG + preRoll + Math.floor(portion * (usable - frames));
+    const lag = windowLag(master, beat, vocal, start, frames, emphasizeTransients);
+    if (lag !== null) delays.push(lag);
+  }
+  if (delays.length < (emphasizeTransients ? 8 : 2)) return null;
+  delays.sort((a, b) => a - b);
+  const lag = delays[Math.floor(delays.length / 2)];
+  if (delays.at(-1) - delays[0] > 8) return null;
+  if (emphasizeTransients && Math.abs(lag) > Math.round(SAMPLE_RATE * 0.020)) return null;
+  return lag;
+}
+
 function alignStemsForExport(masterWav, beatWav, vocalWav) {
   const unchanged = { status: 'unverified', beat: beatWav, vocal: vocalWav };
   const [master, beat, vocal] = [masterWav, beatWav, vocalWav].map(readPcm);
   if (!master || !beat || !vocal) return unchanged;
-  const usable = Math.min(master.frames, beat.frames, vocal.frames) - 2 * MAX_LAG;
-  const frames = Math.min(Math.floor(SAMPLE_RATE * 0.75), Math.floor(usable / WINDOW_COUNT));
-  if (frames < SAMPLE_RATE / 5) return unchanged;
-  const delays = [];
-  for (let i = 0; i < WINDOW_COUNT; i++) {
-    const start = MAX_LAG + Math.floor(i * (usable - frames) / (WINDOW_COUNT - 1));
-    const lag = windowLag(master, beat, vocal, start, frames);
-    if (lag !== null) delays.push(lag);
-  }
-  if (delays.length < 2) return unchanged;
-  delays.sort((a, b) => a - b);
-  const lag = delays[Math.floor(delays.length / 2)];
-  if (delays.at(-1) - delays[0] > 8) return unchanged;
+  const lag = sharedLag(master, beat, vocal) ?? sharedLag(master, beat, vocal, true);
+  if (lag === null) return unchanged;
   if (Math.abs(lag) <= 2) return { ...unchanged, status: 'already-aligned' };
   if (lag > 0 && (!hasQuietLeadIn(beat, lag) || !hasQuietLeadIn(vocal, lag))) return unchanged;
   return {
