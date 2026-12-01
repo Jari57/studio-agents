@@ -141,7 +141,7 @@ test('invalid audible trims block render but not save; inactive lanes do not blo
   assert.deepEqual(producerSessionIssues({ tracks: [{ trimStart: 5, trimEnd: '' }] }), []);
   const source = readFileSync(new URL('../src/components/studio/ProducerCanvas.jsx', import.meta.url), 'utf8');
   assert.match(source, /!audibleTracks\.length \|\| sessionIssues\.length > 0/);
-  assert.match(source, /onClick=\{onSave\} disabled=\{uploading \|\| rendering\}/);
+  assert.match(source, /onClick=\{\(\) => saveChanges\(\)\} disabled=\{uploading \|\| rendering \|\| saving\}/);
 });
 
 test('wizard identifies required choices, rejects blank names, and needs a custom team', () => {

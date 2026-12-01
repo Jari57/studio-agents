@@ -50,3 +50,59 @@ export async function collectProjectExport(media, baseName, fetcher = fetch) {
       timing: 'Source timing retained; alignment must be auditioned.' },
   };
 }
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function downloadStudioProject(kind, { backendUrl, headers, projectName, bpm, masterUrl, beatUrl, vocalsUrl, cover, video, lyrics }) {
+  const name = String(projectName || '').replace(/[^a-zA-Z0-9 ._-]/g, '_').trim().slice(0, 60) || 'Studio Project';
+  if (kind === 'master' || kind === 'stems') {
+    const response = await fetch(backendUrl + '/api/export-stems-zip', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectName: name, bpm, masterUrl, ...(kind === 'stems' ? { beatUrl, vocalsUrl } : {}) }),
+      signal: AbortSignal.timeout(300000),
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || 'Audio export failed (' + response.status + ').');
+    }
+    const archive = await response.blob();
+    if (!archive.size || !/application\/zip/i.test(archive.type)) throw new Error('The audio export did not return a valid archive.');
+    if (kind === 'master') {
+      const { unzipSync } = await import('fflate');
+      const entries = unzipSync(new Uint8Array(await archive.arrayBuffer()));
+      const wav = entries[name + ' - Master Mix.wav'];
+      if (!wav?.length) throw new Error('The exported archive is missing the master WAV.');
+      downloadBlob(new Blob([wav], { type: 'audio/wav' }), name + ' - Master.wav');
+    } else {
+      downloadBlob(archive, name + ' - Stems Pack.zip');
+    }
+    return response.headers.get('X-Studio-Stem-Alignment');
+  }
+
+  const bundle = await collectProjectExport({
+    'Master Mix': masterUrl, Accompaniment: beatUrl, Vocals: vocalsUrl, 'Cover Art': cover, 'Music Video': video,
+  }, name);
+  const { zipSync, strToU8 } = await import('fflate');
+  const entries = {};
+  for (const { name: filename, blob } of bundle.assets) {
+    entries[filename] = new Uint8Array(await blob.arrayBuffer());
+  }
+  if (lyrics) {
+    const filename = name + ' - Lyrics.txt';
+    entries[filename] = strToU8(lyrics);
+    bundle.manifest.files.push({ name: filename, mimeType: 'text/plain', bytes: entries[filename].length, status: 'exported' });
+  }
+  entries['manifest.json'] = strToU8(JSON.stringify({ ...bundle.manifest, project: projectName || name, bpm }, null, 2));
+  downloadBlob(new Blob([zipSync(entries, { level: 0 })], { type: 'application/zip' }), name + ' - Full Package.zip');
+  return null;
+}

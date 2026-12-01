@@ -25,7 +25,7 @@ test('media stays dark with readable labels while surrounding canvas inputs use 
   assert.match(stage, /color: 'white'/);
   assert.match(stage, /color: '#c7cdc3'/);
   assert.match(canvas, /padding: '12px', color: 'var\(--studio-ink\)', fontSize: '0.85rem', resize: 'vertical'/);
-  assert.match(canvas, /className="project-canvas-header-actions"/);
+  assert.match(read('components/studio/ProjectStudioOverview.jsx'), /className="project-canvas-header"/);
 });
 
 test('mixer fields, export action and hub selected controls have explicit contrasting palettes', () => {

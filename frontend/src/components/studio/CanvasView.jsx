@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
-  Sparkles, Zap, Music, ArrowLeft, Edit3, Upload, Layers,
+  Sparkles, Music, Layers, Edit3,
   ChevronLeft, ChevronRight, X, User, FileText, Download, Maximize2,
   Copy, Trash2, Share2, Book, LayoutGrid, Link2, Grid, List, Mic, Palette, Film,
   RefreshCw, Loader2, Check
@@ -8,14 +8,11 @@ import {
 import { UsersIcon, Twitter, Instagram, VideoIcon, ImageIcon } from 'lucide-react';
 import { BACKEND_URL } from '../../constants';
 import { BEAT_GENERATION_ENDPOINT, beatGenerationRequest } from '../../utils/beatGenerationRequest.mjs';
-import { auth } from '../../firebase';
-import { accountRequestHeaders } from '../../utils/accountStorage.mjs';
-import { restoreProjectOutputs } from '../../utils/projectRestore.mjs';
 import { projectTakes } from '../../utils/projectTakes.mjs';
 import { useSongAudioMetadata } from '../../utils/useSongAudioMetadata';
 import { songAudioIssue } from '../../utils/deliveryReadiness.mjs';
-import ProjectTakeReview from './ProjectTakeReview';
-import { vocalGenerationRequest, requestVocalGeneration, vocalTakeAsset, projectWithVocalTake } from '../../utils/vocalGeneration.mjs';
+import ProjectStudioOverview from './ProjectStudioOverview';
+import './ProjectStudio.css';
 
 const createRequestId = (prefix) => `${prefix}-${typeof crypto?.randomUUID === 'function'
   ? crypto.randomUUID()
@@ -23,8 +20,7 @@ const createRequestId = (prefix) => `${prefix}-${typeof crypto?.randomUUID === '
 
 /**
  * CanvasView - Project Canvas component extracted from StudioView.jsx
- * Displays the production journey view for a selected project with asset grid/carousel,
- * pipeline stages, filter bar, detail panel, and sidebar.
+ * Shows the current song and opens the detailed asset library on demand.
  */
 export default function CanvasView({
   // Core project data
@@ -32,6 +28,9 @@ export default function CanvasView({
   setSelectedProject,
   saveGeneratedVocal,
   onRemoveTake,
+  onUseTake,
+  onUploadProjectAsset,
+  onOpenVoice,
   projects: _projects,
   setProjects,
   // Preview/detail state (from parent since used by effects outside canvas)
@@ -54,8 +53,6 @@ export default function CanvasView({
   formatVideoSrc,
   formatAudioSrc,
   safeOpenPreview,
-  // Constants
-  PRODUCTION_STAGES,
   // Social
   socialConnections,
   // Components
@@ -72,21 +69,12 @@ export default function CanvasView({
   // CANVAS-SPECIFIC STATE
   // ═══════════════════════════════════════════════════════════════════════════════
   const [assetFilter, setAssetFilter] = useState('all');
-  const [showCanvasSidebar, setShowCanvasSidebar] = useState(false);
-  const [pipelineFilter, setPipelineFilter] = useState(null);
-  const [editingProjectName, setEditingProjectName] = useState(false);
-  const [projectNameDraft, setProjectNameDraft] = useState('');
+  const detailsDialog = useRef(null);
+  const detailsTrigger = useRef(null);
   const [canvasCarouselIndex, setCanvasCarouselIndex] = useState(0);
-  const [viewMode, setViewMode] = useState('carousel'); // 'carousel' | 'grid'
+  const [viewMode, setViewMode] = useState(null);
   const [regeneratingAssetId, setRegeneratingAssetId] = useState(null);
-  const [pendingVocalSave, setPendingVocalSave] = useState(null);
   const regenerationInFlightRef = useRef(false);
-  const canvasGenerationEpochRef = useRef(0);
-  useEffect(() => {
-    canvasGenerationEpochRef.current += 1;
-    setPendingVocalSave(null);
-    return () => { canvasGenerationEpochRef.current += 1; };
-  }, [selectedProject?.id]);
   const [editingAssetId, setEditingAssetId] = useState(null);
   const [editDraft, setEditDraft] = useState('');
   const carouselTouchStartX = useRef(null);
@@ -116,28 +104,13 @@ export default function CanvasView({
   const filteredCanvasAssets = useMemo(() => {
     const safeAssets = Array.isArray(selectedProject?.assets) ? selectedProject.assets.filter(Boolean).map(normalizeAsset) : [];
     let filtered = safeAssets;
-    if (pipelineFilter) {
-      const stage = PRODUCTION_STAGES.find(s => s.key === pipelineFilter);
-      if (stage && stage.assetTypes.length > 0) {
-        filtered = filtered.filter(a => stage.assetTypes.includes((a.type || '').toLowerCase()));
-      }
-    }
-    if (assetFilter !== 'all' && !pipelineFilter) {
+    if (assetFilter !== 'all') {
       const filterMap = { audio: ['audio'], vocal: ['vocal'], visual: ['image', 'visual'], video: ['video'], text: ['text', 'lyrics', 'script'], pro: ['pro'] };
       const allowed = filterMap[assetFilter] || [];
       filtered = filtered.filter(a => allowed.includes((a.type || '').toLowerCase()));
     }
     return filtered;
-  }, [selectedProject?.assets, assetFilter, pipelineFilter, PRODUCTION_STAGES]);
-
-  const pipelineStatus = useMemo(() => {
-    const safeAssets = Array.isArray(selectedProject?.assets) ? selectedProject.assets.filter(Boolean) : [];
-    return PRODUCTION_STAGES.map(stage => {
-      if (stage.key === 'idea') return { ...stage, status: 'complete', count: 1 };
-      const matching = safeAssets.filter(a => stage.assetTypes.includes((a.type || '').toLowerCase()));
-      return { ...stage, status: matching.length > 0 ? 'complete' : 'empty', count: matching.length };
-    });
-  }, [selectedProject?.assets, PRODUCTION_STAGES]);
+  }, [selectedProject?.assets, assetFilter]);
 
   const takes = useMemo(() => projectTakes(selectedProject), [selectedProject]);
   const currentMaster = takes.find(take => take.id === 'current')?.master;
@@ -146,37 +119,8 @@ export default function CanvasView({
     : currentMaster && !songAudioIssue(masterMetadata) ? 'Ready to listen'
       : takes.length ? 'Needs review' : 'Draft';
 
-  // A musician does not think in seven disconnected tools. Keep the detailed
-  // asset taxonomy below, but organize the workspace around the four creative
-  // decisions that move a song toward release.
-  const musicianJourney = useMemo(() => {
-    const stageByKey = new Map(pipelineStatus.map(stage => [stage.key, stage]));
-    return [
-      { key: 'brief', label: 'Brief', helper: 'Idea & lyrics', stages: ['idea', 'lyrics'], color: 'var(--studio-accent)', icon: FileText },
-      { key: 'sound', label: 'Sound', helper: 'Beat & vocals', stages: ['beat', 'vocals'], color: 'var(--studio-sage)', icon: Music },
-      { key: 'look', label: 'Look', helper: 'Artwork & video', stages: ['artwork', 'video'], color: 'var(--studio-accent)', icon: ImageIcon },
-      { key: 'release', label: 'Release', helper: 'Master & share', stages: ['master'], color: 'var(--studio-warning)', icon: Share2 }
-    ].map(step => {
-      const completedStages = step.stages.filter(key => stageByKey.get(key)?.status === 'complete');
-      const assetCount = step.stages.reduce((total, key) => total + (stageByKey.get(key)?.count || 0), 0);
-      return { ...step, complete: completedStages.length === step.stages.length, assetCount };
-    });
-  }, [pipelineStatus]);
-
-  const focusJourneyStep = useCallback((step) => {
-    const firstAssetStage = step.stages.find(key => {
-      const stage = PRODUCTION_STAGES.find(item => item.key === key);
-      return stage?.assetTypes?.length;
-    });
-    setPipelineFilter(firstAssetStage || null);
-    setAssetFilter('all');
-  }, [PRODUCTION_STAGES]);
-
-  // ═══════════════════════════════════════════════════════════════════════════════
-  // EFFECTS
-  // ═══════════════════════════════════════════════════════════════════════════════
   // Reset carousel when filter changes
-  useEffect(() => { setCanvasCarouselIndex(0); }, [assetFilter, pipelineFilter]);
+  useEffect(() => { setCanvasCarouselIndex(0); }, [assetFilter]);
 
   // Clamp carousel index when filtered list shrinks
   useEffect(() => {
@@ -185,28 +129,11 @@ export default function CanvasView({
     }
   }, [filteredCanvasAssets.length, canvasCarouselIndex]);
 
-  // Keyboard navigation (left/right arrows)
-  useEffect(() => {
-    const handleKeyDown = (e) => {
-      if (viewMode !== 'carousel') return;
-      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-      if (e.key === 'ArrowLeft' && canvasCarouselIndex > 0) {
-        e.preventDefault();
-        setCanvasCarouselIndex(i => i - 1);
-      } else if (e.key === 'ArrowRight' && canvasCarouselIndex < filteredCanvasAssets.length - 1) {
-        e.preventDefault();
-        setCanvasCarouselIndex(i => i + 1);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [viewMode, canvasCarouselIndex, filteredCanvasAssets.length]);
-
   // Auto-scroll active thumbnail into view
   useEffect(() => {
     if (thumbnailStripRef.current && viewMode === 'carousel') {
       const el = thumbnailStripRef.current.children[canvasCarouselIndex];
-      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      if (el && thumbnailStripRef.current.contains(document.activeElement)) el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
     }
   }, [canvasCarouselIndex, viewMode]);
 
@@ -255,12 +182,7 @@ export default function CanvasView({
   const handleRegenerateAsset = useCallback(async (asset) => {
     if (regenerationInFlightRef.current) return;
     const assetType = (asset.type || '').toLowerCase();
-    if (pendingVocalSave?.project.id === selectedProject?.id && ['vocal', 'synthesis'].includes(assetType)) {
-      toast.error('Retry saving the vocal already created before generating another.');
-      return;
-    }
     regenerationInFlightRef.current = true;
-    const generationEpoch = canvasGenerationEpochRef.current;
     setRegeneratingAssetId(asset.id);
 
     try {
@@ -385,42 +307,6 @@ export default function CanvasView({
         updateProjectAssets([newAsset, ...(selectedProject.assets || [])]);
         toast.success('New artwork version created!');
 
-      } else if (assetType === 'vocal' || assetType === 'synthesis') {
-        const lyricsAsset = (selectedProject.assets || []).find(a => ['text', 'lyrics', 'script'].includes((a.type || '').toLowerCase()));
-        const { media } = restoreProjectOutputs(selectedProject);
-        const settings = { ...selectedProject.settings, ...selectedProject.songSession, ...asset.settings };
-        const shortVoiceSong = settings.shortVoiceSong === true ||
-          (settings.isPersonalVoice === true && settings.outputFormat === 'music' && Boolean(settings.personalReferenceId)
-            && !settings.preferredProvider && !settings.speakerUrl);
-        const request = vocalGenerationRequest({
-          ...settings, prompt: asset.content || lyricsAsset?.content || '',
-          style: settings.voiceStyle || settings.style || 'rapper',
-          voiceSource: settings.voiceSource,
-          duration: settings.duration || selectedProject.settings?.duration || 120,
-          shortVoiceSong, backingTrackUrl: shortVoiceSong ? null : media.audio || null,
-          isPersonalVoice: settings.isPersonalVoice === true || settings.voiceSource === 'personal' || settings.style === 'cloned',
-        });
-        const ownerUid = auth.currentUser?.uid;
-        const vocalHeaders = await accountRequestHeaders(auth, ownerUid);
-        toast.loading('Creating a new vocal performance…', { id: 'regen-vocal' });
-        const data = await requestVocalGeneration(BACKEND_URL, {
-          request, headers: { ...vocalHeaders, 'Idempotency-Key': `${regenerationId}-vocal` },
-        });
-        if (auth.currentUser?.uid !== ownerUid || canvasGenerationEpochRef.current !== generationEpoch) return;
-        if (data.isDurable === false) throw new Error('The new vocal could not be stored. The saved project still has your original audio.');
-        const versionCount = (selectedProject.assets || []).filter(a => ['vocal', 'synthesis'].includes((a.type || '').toLowerCase())).length;
-        const newAsset = vocalTakeAsset(data, {
-          id: `vocal-${crypto.randomUUID()}`, content: request.prompt, settings: { ...settings, ...request, shortVoiceSong },
-          title: `${asset.title?.replace(/ \(Take \d+\)/, '') || 'Vocals'} (Take ${versionCount + 1})`,
-        });
-        const updated = projectWithVocalTake(selectedProject, newAsset);
-        setPendingVocalSave({ project: updated, audioUrl: newAsset.audioUrl });
-        if (await saveGeneratedVocal(updated) !== true) throw new Error('The vocal save did not finish. Keep the canvas open to recover the take.');
-        if (auth.currentUser?.uid !== ownerUid || canvasGenerationEpochRef.current !== generationEpoch) return;
-        setPendingVocalSave(null);
-        toast.dismiss('regen-vocal');
-        toast.success(data.instrumentalUrl && data.mixedAudioUrl ? 'New vocal, accompaniment, and master saved.' : 'New vocal take saved.');
-
       } else if (assetType === 'video') {
         // Video regeneration — use image + audio
         const imageAsset = (selectedProject.assets || []).find(a => ['image', 'visual'].includes((a.type || '').toLowerCase()));
@@ -483,34 +369,13 @@ export default function CanvasView({
       toast.error(`Regeneration failed: ${err.message}`);
       toast.dismiss('regen-audio');
       toast.dismiss('regen-image');
-      toast.dismiss('regen-vocal');
       toast.dismiss('regen-video');
     } finally {
       regenerationInFlightRef.current = false;
       setRegeneratingAssetId(null);
     }
-  }, [selectedProject, getHeaders, updateProjectAssets, toast, saveGeneratedVocal, pendingVocalSave]);
+  }, [selectedProject, getHeaders, updateProjectAssets, toast]);
 
-  async function retryVocalSave() {
-    if (regenerationInFlightRef.current || !pendingVocalSave || pendingVocalSave.project.id !== selectedProject?.id) return;
-    const epoch = canvasGenerationEpochRef.current;
-    regenerationInFlightRef.current = true;
-    setRegeneratingAssetId('saving-vocal');
-    try {
-      if (await saveGeneratedVocal(pendingVocalSave.project) !== true) throw new Error('The vocal save did not finish. Try saving again.');
-      if (canvasGenerationEpochRef.current === epoch) {
-        setPendingVocalSave(null);
-        toast.success('Vocal take saved.');
-      }
-    } catch (error) {
-      if (canvasGenerationEpochRef.current === epoch) toast.error(error.message);
-    } finally {
-      regenerationInFlightRef.current = false;
-      setRegeneratingAssetId(null);
-    }
-  }
-
-  // ── INLINE TEXT EDIT (save in place) ──
   const handleSaveInlineEdit = useCallback((asset) => {
     if (!editDraft.trim()) return;
     const currentAssets = Array.isArray(selectedProject?.assets) ? selectedProject.assets : [];
@@ -543,269 +408,32 @@ export default function CanvasView({
     <SectionErrorBoundary name="Project Canvas">
     <div className="project-canvas-view animate-fadeIn" style={{ display: 'flex', flexDirection: 'column', position: 'relative', color: 'var(--studio-ink)', background: 'var(--studio-bg)' }}>
 
-      {/* ═══════════ SECTION A: COMPACT PROJECT HEADER ═══════════ */}
-      <div className="project-canvas-header" style={{
-        display: isMobile ? 'grid' : 'flex', gridTemplateColumns: isMobile ? 'auto minmax(0, 1fr)' : undefined,
-        alignItems: 'center', gap: '16px', padding: isMobile ? '16px' : '20px 24px',
-        borderBottom: '1px solid rgba(var(--studio-ink-rgb),0.06)', background: 'rgba(var(--studio-ink-rgb),0.02)',
-        flexWrap: 'wrap'
-      }}>
-        <button onClick={() => setActiveTab('hub')} aria-label="Back to projects" className="btn-icon-circle back-btn" style={{ flexShrink: 0 }}>
-          <ArrowLeft size={20} />
-        </button>
-
-        {/* Inline-editable project name */}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          {editingProjectName ? (
-            <input
-              autoFocus
-              value={projectNameDraft}
-              onChange={(e) => setProjectNameDraft(e.target.value)}
-              onBlur={() => {
-                if (projectNameDraft.trim()) {
-                  const updated = { ...selectedProject, name: projectNameDraft.trim() };
-                  setSelectedProject(updated);
-                  setProjects(prev => Array.isArray(prev) ? prev.map(p => p?.id === updated.id ? updated : p) : []);
-                }
-                setEditingProjectName(false);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.target.blur();
-                if (e.key === 'Escape') { setEditingProjectName(false); }
-              }}
-              style={{
-                background: 'rgba(var(--studio-ink-rgb),0.1)', border: '1px solid var(--studio-accent)',
-                borderRadius: '8px', padding: '6px 12px', color: 'var(--studio-ink)', fontSize: '1.3rem',
-                fontWeight: '700', width: '100%', minWidth: 0, boxSizing: 'border-box', outline: 'none'
-              }}
-            />
-          ) : (
-            <h1
-              onClick={() => { setProjectNameDraft(selectedProject.name || ''); setEditingProjectName(true); }}
-              style={{
-                margin: 0, fontSize: isMobile ? '1.1rem' : '1.3rem', fontWeight: '700', cursor: 'pointer',
-                whiteSpace: isMobile ? 'normal' : 'nowrap', overflow: isMobile ? 'visible' : 'hidden',
-                overflowWrap: 'anywhere', textOverflow: isMobile ? undefined : 'ellipsis', lineHeight: 1.35,
-                display: 'flex', alignItems: 'center', gap: '8px'
-              }}
-              title="Click to rename"
-            >
-              <span style={{ minWidth: 0 }}>{selectedProject.name || 'Untitled Project'}</span>
-              <Edit3 size={14} style={{ opacity: 0.4, flexShrink: 0 }} />
-            </h1>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '4px', flexWrap: 'wrap' }}>
-            <span className="badge" style={{ fontSize: '0.7rem' }}>{selectedProject.category || 'General'}</span>
-            <span style={{ fontSize: '0.75rem', color: 'var(--studio-muted)' }}>{selectedProject.date || 'Just now'}</span>
-            <span role="status" style={{
-              fontSize: '0.7rem', padding: '2px 10px', borderRadius: '20px',
-              background: projectStatus === 'Ready to listen'
-                ? 'rgba(86, 105, 84, 0.2)'
-                : 'rgba(163, 66, 41, 0.15)',
-              color: projectStatus === 'Ready to listen' ? 'var(--studio-sage)' : 'var(--studio-accent)',
-              fontWeight: '600'
-            }}>
-              {projectStatus}
-            </span>
-          </div>
+      <ProjectStudioOverview
+        key={selectedProject.id}
+        project={selectedProject}
+        takes={takes}
+        status={projectStatus}
+        onBack={() => setActiveTab('hub')}
+        onMix={() => setShowStudioSession(true)}
+        onCreate={() => setShowOrchestrator(true)}
+        onOpenVoice={onOpenVoice}
+        onRemoveTake={onRemoveTake}
+        onUseTake={onUseTake}
+        onUpload={onUploadProjectAsset}
+        onSave={saveGeneratedVocal}
+        onDetails={event => { detailsTrigger.current = event.currentTarget.closest('details')?.querySelector('summary'); detailsDialog.current?.showModal(); }}
+        onLibrary={() => setViewMode('carousel')}
+        getHeaders={getHeaders}
+        formatAudioSrc={formatAudioSrc}
+        formatImageSrc={formatImageSrc}
+        formatVideoSrc={formatVideoSrc}
+        toast={toast}
+      />
+      {viewMode && <section className="project-studio-library" aria-label="Asset library">
+        <div className="project-studio-library-heading">
+          <h2>Asset library</h2>
+          <button type="button" className="btn-pill glass" onClick={() => setViewMode(null)}>Close library</button>
         </div>
-
-        {/* Right actions */}
-        <div className="project-canvas-header-actions" style={{
-          display: 'flex', gap: '10px', alignItems: 'center', flexShrink: 0, flexWrap: 'wrap',
-          gridColumn: isMobile ? '1 / -1' : undefined, minWidth: 0, width: isMobile ? '100%' : undefined
-        }}>
-          <button
-            onClick={() => setShowCanvasSidebar(true)}
-            className="btn-icon-circle glass"
-            title="Project Details"
-            style={{ background: showCanvasSidebar ? 'rgba(163, 66, 41,0.3)' : undefined }}
-          >
-            <Layers size={18} />
-          </button>
-          <button
-            className="btn-pill glass"
-            onClick={() => setShowStudioSession(true)}
-            style={{ fontSize: '0.8rem', flex: isMobile ? '1 1 auto' : undefined }}
-            title="Open multi-track session mixer"
-          >
-            <LayoutGrid size={14} /> {isMobile ? 'Mix' : 'Session Mixer'}
-          </button>
-          <button
-            className="btn-pill glass"
-            onClick={() => setShowOrchestrator(true)}
-            style={{ fontSize: '0.8rem', flex: isMobile ? '1 1 auto' : undefined }}
-          >
-            <Sparkles size={14} /> Creation tools
-          </button>
-        </div>
-      </div>
-
-      {/* ═══════════ SECTION B: PRODUCTION JOURNEY PIPELINE ═══════════ */}
-      <section style={{
-        padding: isMobile ? '14px 12px' : '18px 24px',
-        borderBottom: '1px solid rgba(var(--studio-ink-rgb),0.06)',
-        background: 'linear-gradient(90deg, rgba(163, 66, 41,0.07), rgba(86, 105, 84,0.035))'
-      }}>
-        <div style={{
-          display: 'flex', alignItems: isMobile ? 'stretch' : 'center', justifyContent: 'space-between',
-          gap: '14px', flexDirection: isMobile ? 'column' : 'row', marginBottom: '12px'
-        }}>
-          <div>
-            <div style={{ color: 'var(--studio-muted)', fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase' }}>Your next move</div>
-            <div style={{ color: 'var(--studio-ink)', fontSize: isMobile ? '1rem' : '1.12rem', fontWeight: 750, marginTop: '3px' }}>
-              {takes.length ? 'Review your saved audio' : 'Start with the song brief'}
-            </div>
-            <div style={{ color: 'var(--studio-muted)', fontSize: '0.78rem', marginTop: '3px' }}>{takes.length ? 'Listen to the current master or compare earlier takes.' : 'Describe the sound and choose how to create the vocal.'}</div>
-          </div>
-          <button className="btn-pill primary" onClick={() => {
-            if (!takes.length) { setShowOrchestrator(true); return; }
-            const heading = document.getElementById('project-take-heading');
-            heading?.focus();
-            heading?.scrollIntoView({ block: 'nearest' });
-          }} style={{ alignSelf: isMobile ? 'flex-start' : 'center', whiteSpace: 'nowrap' }}>
-            <Sparkles size={14} /> {takes.length ? 'Listen to takes' : 'Open song brief'}
-          </button>
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${isMobile ? 2 : 4}, minmax(0, 1fr))`, gap: '8px' }}>
-          {musicianJourney.map((step) => {
-            const StepIcon = step.icon;
-            const isFocused = step.stages.includes(pipelineFilter);
-            return (
-              <button
-                key={step.key}
-                onClick={() => focusJourneyStep(step)}
-                aria-pressed={isFocused}
-                style={{
-                  textAlign: 'left', padding: isMobile ? '10px' : '12px', borderRadius: '12px', cursor: 'pointer',
-                  border: `1px solid ${isFocused ? step.color : step.complete ? `color-mix(in srgb, ${step.color} 40%, transparent)` : 'rgba(var(--studio-ink-rgb),0.09)'}`,
-                  background: isFocused ? `color-mix(in srgb, ${step.color} 13%, transparent)` : step.complete ? `color-mix(in srgb, ${step.color} 7%, transparent)` : 'rgba(32,39,36,0.025)',
-                  color: 'var(--studio-ink)', minHeight: isMobile ? '74px' : '82px', transition: 'all 0.18s ease'
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <StepIcon size={16} style={{ color: step.color }} />
-                  <span style={{ color: step.complete ? 'var(--studio-sage)' : 'var(--studio-muted)', fontSize: '0.67rem', fontWeight: 700 }}>
-                    {step.assetCount ? `${step.assetCount} saved` : 'No assets'}
-                  </span>
-                </div>
-                <div style={{ fontWeight: 750, fontSize: '0.87rem', marginTop: '10px' }}>{step.label}</div>
-                <div style={{ color: 'var(--studio-muted)', fontSize: '0.68rem', marginTop: '2px' }}>{step.helper}</div>
-              </button>
-            );
-          })}
-        </div>
-        {pipelineFilter && (
-          <button onClick={() => setPipelineFilter(null)} style={{ marginTop: '10px', background: 'none', border: 0, padding: 0, color: 'var(--studio-muted)', fontSize: '0.72rem', cursor: 'pointer' }}>
-            Viewing one stage — show every asset
-          </button>
-        )}
-      </section>
-      <ProjectTakeReview key={selectedProject.id} takes={takes} onMix={() => setShowStudioSession(true)} onRemoveTake={onRemoveTake} />
-      {pendingVocalSave?.project.id === selectedProject.id && (
-        <section aria-label="Unsaved vocal" style={{ padding: '12px 16px' }}>
-          <p role="status">{regeneratingAssetId ? 'Saving your vocal take…' : 'This vocal take still needs to be saved.'}</p>
-          <audio controls preload="metadata" src={pendingVocalSave.audioUrl} aria-label="Play unsaved vocal" style={{ display: 'block', maxWidth: '100%', marginBottom: 8 }} />
-          <button className="btn-pill glass" type="button" disabled={Boolean(regeneratingAssetId)} onClick={retryVocalSave}>Retry saving vocal</button>
-        </section>
-      )}
-
-      {/* Retained only for explicitly flagged legacy projects while their saved
-          production-stage metadata is migrated to the musician-first journey. */}
-      {selectedProject?.legacyPipeline === true && (
-      <div style={{
-        padding: isMobile ? '16px 12px' : '20px 24px',
-        overflowX: 'auto', overflowY: 'hidden',
-        borderBottom: '1px solid rgba(var(--studio-ink-rgb),0.06)',
-        background: 'var(--studio-surface-alt)',
-        WebkitOverflowScrolling: 'touch'
-      }}>
-        <div style={{
-          display: 'flex', alignItems: 'center', gap: '0',
-          minWidth: 'max-content', justifyContent: isMobile ? 'flex-start' : 'center'
-        }}>
-          {pipelineStatus.map((stage, idx) => {
-            const StageIcon = stage.icon;
-            const isActive = pipelineFilter === stage.key;
-            const isComplete = stage.status === 'complete';
-            return (
-              <React.Fragment key={stage.key}>
-                {idx > 0 && (
-                  <div style={{
-                    width: isMobile ? '24px' : '48px', height: '2px',
-                    background: pipelineStatus[idx - 1].status === 'complete' && isComplete
-                      ? `linear-gradient(90deg, ${pipelineStatus[idx - 1].color}, ${stage.color})`
-                      : 'rgba(var(--studio-ink-rgb),0.1)',
-                    transition: 'background 0.4s ease',
-                    flexShrink: 0
-                  }} />
-                )}
-                <button
-                  onClick={() => setPipelineFilter(isActive ? null : stage.key)}
-                  title={`${stage.label}${stage.count ? ` (${stage.count})` : ''}`}
-                  style={{
-                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px',
-                    background: 'none', border: 'none', cursor: 'pointer', padding: '4px 8px',
-                    position: 'relative', flexShrink: 0, transition: 'transform 0.2s ease',
-                    transform: isActive ? 'scale(1.1)' : 'scale(1)'
-                  }}
-                >
-                  <div style={{
-                    width: isMobile ? '36px' : '44px', height: isMobile ? '36px' : '44px',
-                    borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    background: isComplete
-                      ? `rgba(${stage.colorRgb}, 0.2)`
-                      : 'rgba(var(--studio-ink-rgb),0.05)',
-                    border: isActive
-                      ? `2px solid ${stage.color}`
-                      : isComplete
-                        ? `1.5px solid rgba(${stage.colorRgb}, 0.5)`
-                        : '1.5px solid rgba(var(--studio-ink-rgb),0.1)',
-                    boxShadow: isComplete ? 'var(--studio-shadow)' : 'none',
-                    transition: 'all 0.3s ease'
-                  }}>
-                    <StageIcon size={isMobile ? 16 : 20} style={{ color: isComplete ? stage.color : 'rgba(var(--studio-ink-rgb),0.3)' }} />
-                  </div>
-                  <span style={{
-                    fontSize: '0.6rem', fontWeight: '700', letterSpacing: '0.05em',
-                    color: isActive ? stage.color : isComplete ? 'rgba(var(--studio-ink-rgb),0.7)' : 'rgba(var(--studio-ink-rgb),0.3)',
-                    transition: 'color 0.3s ease'
-                  }}>
-                    {stage.label}
-                  </span>
-                  {stage.count > 0 && stage.key !== 'idea' && (
-                    <span style={{
-                      position: 'absolute', top: '-4px', right: '-2px',
-                      background: stage.color, color: 'var(--studio-on-accent)', fontSize: '0.55rem',
-                      fontWeight: '700', width: '16px', height: '16px', borderRadius: '50%',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      boxShadow: `0 0 8px rgba(${stage.colorRgb}, 0.5)`
-                    }}>
-                      {stage.count}
-                    </span>
-                  )}
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </div>
-        {pipelineFilter && (
-          <div style={{ textAlign: 'center', marginTop: '8px' }}>
-            <button
-              onClick={() => setPipelineFilter(null)}
-              style={{
-                background: 'none', border: 'none', color: 'var(--studio-muted)',
-                fontSize: '0.75rem', cursor: 'pointer', textDecoration: 'underline'
-              }}
-            >
-              Clear filter — show all
-            </button>
-          </div>
-        )}
-      </div>
-
-      )}
-
       {/* ═══════════ SECTION C: FULL-VIEW CAROUSEL ═══════════ */}
       <div style={{
         display: 'flex', flexDirection: 'column', flex: 1, minHeight: isMobile ? 'auto' : '320px',
@@ -830,13 +458,14 @@ export default function CanvasView({
             ].map(tab => (
               <button
                 key={tab.key}
-                onClick={() => { setAssetFilter(tab.key); setPipelineFilter(null); }}
+                aria-pressed={assetFilter === tab.key}
+                onClick={() => { setAssetFilter(tab.key); }}
                 style={{
                   padding: isMobile ? '6px 12px' : '6px 16px', borderRadius: '20px', fontSize: '0.78rem',
-                  fontWeight: assetFilter === tab.key && !pipelineFilter ? '600' : '500',
-                  background: assetFilter === tab.key && !pipelineFilter
+                  fontWeight: assetFilter === tab.key ? '600' : '500',
+                  background: assetFilter === tab.key
                     ? 'rgba(163, 66, 41, 0.2)' : 'rgba(var(--studio-ink-rgb),0.05)',
-                  color: assetFilter === tab.key && !pipelineFilter
+                  color: assetFilter === tab.key
                     ? 'var(--studio-accent)' : 'var(--studio-muted)',
                   border: 'none', cursor: 'pointer', whiteSpace: 'nowrap',
                   transition: 'all 0.2s ease',
@@ -847,48 +476,6 @@ export default function CanvasView({
               </button>
             ))}
             <div style={{ marginLeft: isMobile ? '0' : 'auto', display: 'flex', gap: '8px', flexShrink: 0, width: isMobile ? '100%' : 'auto', marginTop: isMobile ? '4px' : '0' }}>
-              <button
-                className="btn-pill"
-                onClick={() => setShowOrchestrator(true)}
-                style={{ fontSize: '0.78rem', padding: '6px 14px' }}
-              >
-                <Sparkles size={13} /> Generate
-              </button>
-              <label style={{
-                padding: '6px 14px', borderRadius: '20px', fontSize: '0.78rem',
-                background: 'rgba(86, 105, 84, 0.15)', color: 'var(--studio-sage)',
-                cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px',
-                fontWeight: '500'
-              }}>
-                <input
-                  type="file"
-                  accept="audio/*,image/*,video/*"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const file = e.target.files[0];
-                    if (file) {
-                      const url = URL.createObjectURL(file);
-                      const type = file.type.startsWith('audio') ? 'Audio' : file.type.startsWith('video') ? 'Video' : 'Image';
-                      const newAsset = {
-                        id: crypto.randomUUID(),
-                        title: file.name,
-                        type: type,
-                        agent: 'User Upload',
-                        date: 'Just now',
-                        color: 'agent-cyan',
-                        snippet: `Uploaded ${type} file`,
-                        audioUrl: file.type.startsWith('audio') ? url : null,
-                        videoUrl: file.type.startsWith('video') ? url : null,
-                        imageUrl: file.type.startsWith('image') ? url : null
-                      };
-                      const updated = { ...selectedProject, assets: [newAsset, ...(selectedProject.assets || [])] };
-                      setSelectedProject(updated);
-                      setProjects(prev => Array.isArray(prev) ? prev.map(p => p.id === updated.id ? updated : p) : [updated]);
-                    }
-                  }}
-                />
-                <Upload size={13} /> Upload
-              </label>
               {/* View Mode Toggle */}
               <div style={{
                 display: 'flex', background: 'rgba(var(--studio-ink-rgb),0.05)', borderRadius: '20px',
@@ -1083,10 +670,10 @@ export default function CanvasView({
                 }}>
                   <Layers size={48} style={{ opacity: 0.2, marginBottom: '16px' }} />
                   <h3 style={{ color: 'var(--studio-muted)', marginBottom: '8px' }}>
-                    {pipelineFilter || assetFilter !== 'all' ? 'No matching assets' : 'No generations yet'}
+                    {assetFilter !== 'all' ? 'No matching assets' : 'No generations yet'}
                   </h3>
                   <p style={{ color: 'var(--studio-muted)', opacity: 0.7, marginBottom: '24px' }}>
-                    {pipelineFilter || assetFilter !== 'all'
+                    {assetFilter !== 'all'
                       ? 'Try a different filter or generate new assets.'
                       : 'Start by opening the Studio Orchestrator.'}
                   </p>
@@ -1479,7 +1066,7 @@ export default function CanvasView({
                   }}>
                     {/* Regenerate — creates new version */}
                     <button
-                      onClick={() => handleRegenerateAsset(currentAsset)}
+                      onClick={() => ['vocal', 'synthesis'].includes((currentAsset.type || '').toLowerCase()) ? onOpenVoice() : handleRegenerateAsset(currentAsset)}
                       disabled={!!regeneratingAssetId}
                       className="btn-pill"
                       style={{
@@ -1575,7 +1162,7 @@ export default function CanvasView({
                           {regeneratingAssetId?.startsWith?.('audio') ? <Loader2 size={13} className="spin" /> : <Music size={13} />} Generate Beat
                         </button>
                         <button
-                          onClick={() => handleRegenerateAsset({ ...currentAsset, type: 'vocal', agent: 'Vocal Architect', title: 'Vocals', id: `vocal-stub-${Date.now()}`, content: currentAsset.content })}
+                          onClick={onOpenVoice}
                           disabled={!!regeneratingAssetId}
                           className="btn-pill"
                           style={{ fontSize: '0.75rem', padding: '5px 12px', background: 'rgba(154, 89, 63, 0.12)', color: 'var(--studio-accent)' }}
@@ -1588,7 +1175,7 @@ export default function CanvasView({
                     {(currentAsset.type || '').toLowerCase() === 'audio' && (
                       <>
                         <button
-                          onClick={() => handleRegenerateAsset({ type: 'vocal', agent: 'Vocal Architect', title: 'Vocals', id: `vocal-stub-${Date.now()}` })}
+                          onClick={onOpenVoice}
                           disabled={!!regeneratingAssetId}
                           className="btn-pill"
                           style={{ fontSize: '0.75rem', padding: '5px 12px', background: 'rgba(154, 89, 63, 0.12)', color: 'var(--studio-accent)' }}
@@ -1668,10 +1255,10 @@ export default function CanvasView({
                 }}>
                   <Layers size={48} style={{ opacity: 0.2, marginBottom: '16px' }} />
                   <h3 style={{ color: 'var(--studio-muted)', marginBottom: '8px' }}>
-                    {pipelineFilter || assetFilter !== 'all' ? 'No matching assets' : 'No generations yet'}
+                    {assetFilter !== 'all' ? 'No matching assets' : 'No generations yet'}
                   </h3>
                   <p style={{ color: 'var(--studio-muted)', opacity: 0.7, maxWidth: '400px', margin: '0 auto 24px auto' }}>
-                    {pipelineFilter || assetFilter !== 'all'
+                    {assetFilter !== 'all'
                       ? 'Try a different filter or generate new assets with the Orchestrator.'
                       : 'Start by opening the Studio Orchestrator or uploading your own files.'}
                   </p>
@@ -1685,30 +1272,14 @@ export default function CanvasView({
           )}
       </div>
 
+      </section>}
+
       {/* ═══════════ SECTION D: COLLAPSIBLE SIDEBAR (OVERLAY) ═══════════ */}
-      {showCanvasSidebar && (
-        <>
-          <div
-            onClick={() => setShowCanvasSidebar(false)}
-            style={{
-              position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
-              zIndex: 90, backdropFilter: 'blur(4px)'
-            }}
-          />
-          <div style={{
-            position: 'fixed', top: 0, right: 0, bottom: 0,
-            width: isMobile ? '85vw' : '380px', maxWidth: '420px',
-            background: 'var(--studio-surface)',
-            borderLeft: '1px solid rgba(var(--studio-ink-rgb),0.08)',
-            zIndex: 91, overflowY: 'auto',
-            padding: '24px',
-            paddingTop: 'calc(24px + env(safe-area-inset-top, 0px))',
-            animation: 'slideInFromRight 0.3s ease',
-            display: 'flex', flexDirection: 'column', gap: '24px'
-          }}>
+      <dialog ref={detailsDialog} className="project-studio-details" aria-labelledby="project-details-heading"
+        onClose={() => detailsTrigger.current?.focus()}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <h2 style={{ margin: 0, fontSize: '1.1rem', fontWeight: '700' }}>Project Details</h2>
-              <button onClick={() => setShowCanvasSidebar(false)} className="btn-icon-circle glass">
+              <h2 id="project-details-heading" style={{ margin: 0, fontSize: '1.1rem', fontWeight: '700' }}>Project Details</h2>
+              <button autoFocus aria-label="Close project details" onClick={() => detailsDialog.current?.close()} className="btn-icon-circle glass">
                 <X size={18} />
               </button>
             </div>
@@ -1728,10 +1299,10 @@ export default function CanvasView({
                     if (!agent) return null;
                     const ac = getAgentHex(agent);
                     return (
-                      <div
+                      <button
                         key={agent.id || idx}
                         className="haptic-press"
-                        onClick={() => setSelectedAgent(agent)}
+                        type="button" onClick={() => { detailsDialog.current?.close(); setSelectedAgent(agent); }}
                         style={{
                           padding: '10px', background: 'rgba(var(--studio-ink-rgb),0.05)', borderRadius: '10px',
                           display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer',
@@ -1761,14 +1332,14 @@ export default function CanvasView({
                             </div>
                           )}
                         </div>
-                      </div>
+                      </button>
                     );
                   })
                 ) : (
                   <div style={{ fontSize: '0.8rem', color: 'var(--studio-muted)' }}>No agents selected</div>
                 )}
                 <button
-                  onClick={() => setShowAddAgentModal(true)}
+                  onClick={() => { detailsDialog.current?.close(); setShowAddAgentModal(true); }}
                   style={{
                     width: '100%', padding: '10px', border: '1px dashed var(--studio-muted)',
                     borderRadius: '10px', color: 'var(--studio-muted)', background: 'transparent',
@@ -1851,31 +1422,8 @@ export default function CanvasView({
               </div>
             </div>
 
-            {/* Orchestrator Quick-Launch */}
-            <div style={{
-              padding: '16px', background: 'rgba(163, 66, 41, 0.05)',
-              borderRadius: '12px', border: '1px solid rgba(163, 66, 41, 0.2)', marginTop: 'auto'
-            }}>
-              <h3 style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', fontSize: '0.95rem', color: 'var(--studio-accent)' }}>
-                <Zap size={16} /> Studio Orchestrator
-              </h3>
-              <p style={{ fontSize: '0.78rem', color: 'var(--studio-muted)', marginBottom: '12px' }}>
-                Generate lyrics, beats, visuals & more with one click.
-              </p>
-              <button
-                className="btn-pill primary"
-                style={{ width: '100%', justifyContent: 'center' }}
-                onClick={() => {
-                  setShowOrchestrator(true);
-                  setShowCanvasSidebar(false);
-                }}
-              >
-                <Sparkles size={16} /> Open Orchestrator
-              </button>
-            </div>
-          </div>
-        </>
-      )}
+      </dialog>
+
     </div>
     </SectionErrorBoundary>
   );

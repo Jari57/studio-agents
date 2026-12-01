@@ -39,6 +39,7 @@ import { BEAT_GENERATION_ENDPOINT, beatGenerationRequest } from '../utils/beatGe
 import { requireGeneratedMedia, amoOutputIdentity } from '../utils/productionIntegrity.mjs';
 import SectionErrorBoundary from './studio/SectionErrorBoundary';
 import { saveProjectChoices } from '../utils/saveProjectChoices.mjs';
+import { projectWithSelectedTake } from '../utils/projectTakes.mjs';
 import { producerRenderSignature, initialProducerSession } from '../utils/producerSession.mjs';
 import { projectWizardHint } from '../utils/projectWizard.mjs';
 import { LATIN_SONG_GENRES, detectLatinGenre } from '../utils/latinGenres.mjs';
@@ -94,15 +95,6 @@ import AchievementBadges, { useBadgeTracker } from './AchievementBadges';
 // -------------------------------------------------------------------------------
 // PRODUCTION PIPELINE STAGES - Journey from idea to master
 // -------------------------------------------------------------------------------
-const PRODUCTION_STAGES = [
-  { key: 'idea',    label: 'IDEA',    icon: Sparkles,  color: "var(--studio-accent)", colorRgb: '168,85,247', assetTypes: [] },
-  { key: 'lyrics',  label: 'LYRICS',  icon: FileText,  color: "var(--studio-accent)", colorRgb: '139,92,246', assetTypes: ['lyrics', 'text'] },
-  { key: 'beat',    label: 'BEAT',    icon: Music,     color: "var(--studio-blue)", colorRgb: '6,182,212',  assetTypes: ['audio'] },
-  { key: 'vocals',  label: 'VOCALS',  icon: Mic,       color: "var(--studio-warning)", colorRgb: '251,191,36',  assetTypes: ['vocal', 'lyricsVocal'] },
-  { key: 'artwork', label: 'ARTWORK', icon: ImageIcon,  color: "var(--studio-accent)", colorRgb: '236,72,153', assetTypes: ['image', 'visual'] },
-  { key: 'video',   label: 'VIDEO',   icon: VideoIcon,  color: "var(--studio-warning)", colorRgb: '245,158,11',  assetTypes: ['video'] },
-  { key: 'master',  label: 'MASTER',  icon: Crown,     color: "var(--studio-warning)", colorRgb: '245,158,11', assetTypes: ['pro'] },
-];
 
 // -------------------------------------------------------------------------------
 // SAFE ASSET WRAPPER - Prevents crashes from malformed asset data
@@ -1961,7 +1953,7 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
       updatedAt: new Date().toISOString(),
       lastModified: Date.now(),
     };
-    await persistProducerProject(updated, 'Producer session saved');
+    return persistProducerProject(updated, 'Producer session saved');
   };
 
   const renderProducerSession = async () => {
@@ -2044,6 +2036,7 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
       setSessionPlaying(false);
       setPreviewItem({ ...masterAsset, isExistingAsset: true });
       toast.success('Producer preview master rendered and saved.', { id: renderToast });
+      return nextSession;
     } catch (error) {
       devWarn('[ProducerCanvas] Render failed', error);
       toast.error(error.message || 'Producer render failed.', { id: renderToast });
@@ -6407,12 +6400,31 @@ ABSOLUTE RULES (violating any = failure):
       return (
         <Suspense fallback={<StudioInlineState label="Loading the canvas" detail="Bringing your creative workspace online." />}>
           <CanvasView
+            key={selectedProject.id}
             selectedProject={selectedProject}
             setSelectedProject={setSelectedProject}
             saveGeneratedVocal={project => saveOrchestratorProject(project, {
               uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id,
             })}
             onRemoveTake={takeId => removeCanvasTake(selectedProject.id, takeId, user?.uid)}
+            onUseTake={async takeId => {
+              const updated = projectWithSelectedTake(selectedProject, takeId);
+              if (!await saveOrchestratorProject(updated, { uid: user?.uid, baseline: selectedProject, selectedId: selectedProject.id })) {
+                throw new Error('The active take could not be confirmed in cloud storage. Retry save.');
+              }
+            }}
+            onOpenVoice={() => openPersonalVocalWorkflow(selectedProject.songIdea || selectedProject.name)}
+            onUploadProjectAsset={async file => {
+              const uid = user?.uid;
+              if (!uid || auth.currentUser?.uid !== uid) throw new Error('Sign in again before uploading.');
+              const type = file.type.split('/')[0];
+              const urlField = { audio: 'audioUrl', image: 'imageUrl', video: 'videoUrl' }[type];
+              if (!urlField) throw new Error('Choose an audio, image, or video file.');
+              if (!file.size || file.size >= 50 * 1024 * 1024) throw new Error('Choose a non-empty file under 50 MB.');
+              const uploaded = await uploadFile(file, uid, `projects/${selectedProject.id}`);
+              return { id: crypto.randomUUID(), type, title: file.name, createdAt: new Date().toISOString(),
+                source: 'user-upload', [urlField]: uploaded.url, storagePath: uploaded.path };
+            }}
             projects={projects}
             setProjects={setProjects}
             canvasPreviewAsset={canvasPreviewAsset}
@@ -6421,7 +6433,10 @@ ABSOLUTE RULES (violating any = failure):
             isMobile={isMobile}
             setActiveTab={setActiveTab}
             setShowOrchestrator={setShowOrchestrator}
-            setShowStudioSession={setShowStudioSession}
+            setShowStudioSession={open => {
+              if (open) setSessionTracks(initialProducerSession(selectedProject));
+              setShowStudioSession(open);
+            }}
             setBackingTrack={setBackingTrack}
             backingTrack={backingTrack}
             setSelectedAgent={setSelectedAgent}
@@ -6432,7 +6447,6 @@ ABSOLUTE RULES (violating any = failure):
             formatVideoSrc={formatVideoSrc}
             formatAudioSrc={formatAudioSrc}
             safeOpenPreview={safeOpenPreview}
-            PRODUCTION_STAGES={PRODUCTION_STAGES}
             socialConnections={socialConnections}
             SectionErrorBoundary={SectionErrorBoundary}
             SafeAssetWrapper={SafeAssetWrapper}
@@ -12033,7 +12047,11 @@ ABSOLUTE RULES (violating any = failure):
               onUploadLyrics={uploadProducerLyrics}
               onSave={saveProducerSession}
               onRender={renderProducerSession}
-              onClose={() => { setShowStudioSession(false); setSessionPlaying(false); }}
+              onClose={({ discard } = {}) => {
+                if (discard) setSessionTracks(initialProducerSession(selectedProject));
+                setShowStudioSession(false);
+                setSessionPlaying(false);
+              }}
             />
           </Suspense>
         )}

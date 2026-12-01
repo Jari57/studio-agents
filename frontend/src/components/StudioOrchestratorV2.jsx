@@ -4664,7 +4664,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         }
         const take = vocalTakeAsset(data, {
           id: `vocal-${data.performanceId || crypto.randomUUID()}`, title: 'Alternate vocal take', content: request.prompt,
-          settings: { ...request, voiceSource: selection.voiceSource, voiceStyle: selection.voiceStyle, shortVoiceSong },
+          settings: { ...request, voiceSource: selection.voiceSource, voiceStyle: selection.voiceStyle, shortVoiceSong,
+            voiceSampleUrl, voiceSampleName: singingLibrary.references.find(reference => reference.id === personalReferenceId)?.name || null },
         });
         toast.dismiss('gen-vocals');
         return await saveAlternateVocal(take);

@@ -1,3 +1,4 @@
+import { projectWithAlternateVocal, projectWithVocalTake } from './vocalGeneration.mjs';
 import { keptProjectAssets, newestProjectAssets, restoreProjectOutputs } from './projectRestore.mjs';
 
 export function projectTakes(project) {
@@ -48,4 +49,37 @@ export function removeEarlierProjectTake(project, id) {
   }
   const updated = { ...project, removedTakeIds: { ...project.removedTakeIds, [id]: true } };
   return { ...updated, assets: keptProjectAssets(updated) };
+}
+
+export function projectWithSelectedTake(project, id) {
+  const take = id !== 'current' && projectTakes(project).find(item => item.id === id);
+  if (!take) throw new Error('This matched take is no longer available.');
+  const vocal = keptProjectAssets(project).find(asset =>
+    asset.metadata?.performanceId === id && (asset.vocalUrl || asset.audioUrl) === take.vocal);
+  if (!vocal) throw new Error('The vocal for this take is missing.');
+  const restored = restoreProjectOutputs(project);
+  const current = projectTakes(project).find(item => item.id === 'current');
+  const savedSession = project.songSession || {};
+  const historicalId = 'previous-' + id;
+  const hasCurrentGroup = keptProjectAssets(project).some(asset =>
+    asset?.metadata?.performanceId && (asset.vocalUrl || asset.audioUrl) === current?.vocal
+      && asset.mixedAudioUrl === current?.master && asset.instrumentalUrl === current?.accompaniment
+  );
+  const withHistory = current?.vocal && current.accompaniment && current.master && !hasCurrentGroup
+    ? projectWithAlternateVocal(project, {
+      id: historicalId, type: 'vocal', title: 'Previous vocal take', audioUrl: current.vocal,
+      instrumentalUrl: current.accompaniment, mixedAudioUrl: current.master, content: restored.outputs.lyrics,
+      createdAt: project.updatedAt, metadata: { performanceId: historicalId },
+      settings: { isPersonalVoice: savedSession.voiceSource === 'personal', voiceStyle: savedSession.voiceStyle,
+        voiceSampleUrl: savedSession.voiceSampleUrl, personalReferenceId: savedSession.personalReferenceId },
+    }) : project;
+  const updated = projectWithVocalTake({ ...withHistory, mediaUrls: restored.media, outputs: restored.outputs }, {
+    ...vocal, instrumentalUrl: take.accompaniment, mixedAudioUrl: take.master,
+    metadata: { ...vocal.metadata, alternate: false },
+  });
+  const session = updated.songSession;
+  return { ...updated, songSession: { ...session,
+    voiceSampleUrl: vocal.settings?.voiceSampleUrl || null,
+    personalReferenceId: vocal.settings?.personalReferenceId || null,
+  } };
 }

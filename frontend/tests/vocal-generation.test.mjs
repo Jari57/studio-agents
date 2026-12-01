@@ -177,25 +177,16 @@ test('an alternate song survives reopening without changing the original lyrics,
   assert.equal(restoreProjectOutputs({ assets: merged }).media.audio, result.instrumentalUrl);
 });
 
-test('Canvas vocal generation waits for cloud confirmation and retry only saves the completed take', async () => {
-  const source = readFileSync(new URL('../src/components/studio/CanvasView.jsx', import.meta.url), 'utf8');
-  const normal = source.slice(source.indexOf('const updated = projectWithVocalTake'), source.indexOf("} else if (assetType === 'video')"));
-  assert.ok(normal.indexOf('setPendingVocalSave({') < normal.indexOf('await saveGeneratedVocal(updated)'));
-  assert.ok(normal.indexOf('await saveGeneratedVocal(updated)') < normal.indexOf('toast.success('));
-  const retry = source.slice(source.indexOf('  async function retryVocalSave()'), source.indexOf('// ── INLINE TEXT EDIT'));
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-  const run = new AsyncFunction('regenerationInFlightRef', 'pendingVocalSave', 'selectedProject', 'canvasGenerationEpochRef',
-    'setRegeneratingAssetId', 'saveGeneratedVocal', 'setPendingVocalSave', 'toast', retry + '\nreturn retryVocalSave()');
-  const project = { id: 'project' };
-  for (const sameProject of [true, false]) {
-    let calls = 0;
-    let cleared = false;
-    await run({ current: false }, { project }, { id: sameProject ? 'project' : 'another' }, { current: 1 },
-      () => {}, async payload => { assert.equal(payload, project); calls++; return true; },
-      value => { cleared = value === null; }, { success() {}, error: assert.fail });
-    assert.equal(calls, sameProject ? 1 : 0);
-    assert.equal(cleared, sameProject);
-  }
+test('Canvas vocal changes open the guided workflow and Orchestrator saves alternate audio separately', () => {
+  const canvas = readFileSync(new URL('../src/components/studio/CanvasView.jsx', import.meta.url), 'utf8');
+  const studio = readFileSync(new URL('../src/components/StudioView.jsx', import.meta.url), 'utf8');
+  const orchestrator = readFileSync(new URL('../src/components/StudioOrchestratorV2.jsx', import.meta.url), 'utf8');
+  assert.match(canvas, /onOpenVoice=\{onOpenVoice\}/);
+  assert.match(studio, /onOpenVoice=\{\(\) => openPersonalVocalWorkflow/);
+  const start = orchestrator.indexOf('      if (alternate) {');
+  const branch = orchestrator.slice(start, orchestrator.indexOf('      const replacement = replacedSongSource', start));
+  assert.match(branch, /return await saveAlternateVocal\(take\)/);
+  assert.doesNotMatch(branch, /setMediaUrls/);
 });
 
 test('legacy mixed previews recover the dry stem in playback and mixer libraries', () => {

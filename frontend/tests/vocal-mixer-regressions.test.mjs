@@ -80,8 +80,8 @@ test('mixer renders playable historical masters, honest add-track controls and r
   assert.match(html, /aria-label="Play saved mix"/);
   assert.doesNotMatch(html, /disabled="" aria-label="Play saved mix"/);
   assert.match(html, /src="https:\/\/example.test\/master.mp3"/);
-  assert.match(html, /Master mix · may already include vocals/);
-  assert.match(html, /aria-label="Add Original song master as a track"/);
+  assert.match(source, /Master mix · may already include vocals/);
+  assert.match(html, /aria-expanded="false"><span>.*Studio asset library/);
   assert.match(html, /My recovered verse/);
   assert.doesNotMatch(html, /Render your first mix to listen/);
 });

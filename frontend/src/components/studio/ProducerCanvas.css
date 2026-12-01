@@ -264,3 +264,27 @@
 @media (prefers-reduced-motion: reduce) {
   .producer-canvas *, .producer-canvas *::before, .producer-canvas *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+.producer-save-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--studio-border);
+}
+.producer-save-notice p { margin: 0; }
+.producer-save-notice button {
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+  background: var(--studio-surface);
+  color: var(--studio-ink);
+}
+@media (max-width: 600px) {
+  .producer-topbar .producer-actions button, .producer-track-main .producer-mini-button { min-height: 44px; min-width: 44px; }
+}
+@media (max-width: 600px) {
+  .producer-track-main { grid-template-columns: 24px 32px minmax(0, 1fr) repeat(3, 44px); }
+}

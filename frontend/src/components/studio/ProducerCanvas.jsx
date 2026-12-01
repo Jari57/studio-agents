@@ -64,7 +64,7 @@ function ProducerTrack({ track, index, onChange, onRemove, disabled }) {
           {track.muted ? <VolumeX size={14} /> : 'M'}
         </button>
         <span className="producer-track-divider" aria-hidden="true" />
-        <button className="producer-mini-button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded} title="Detailed controls">
+        <button className="producer-mini-button" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded} aria-label={`More controls for ${track.name}`} title="More controls">
           {expanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
         </button>
         <button
@@ -120,7 +120,28 @@ export default function ProducerCanvas({
 }) {
   const reviewAudio = useRef(null);
   const [assetRole, setAssetRole] = useState('beat');
-  const [showLibrary, setShowLibrary] = useState(true);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [savedSession, setSavedSession] = useState(() => JSON.stringify(session));
+  const [saveStatus, setSaveStatus] = useState('');
+  const [confirmExit, setConfirmExit] = useState(false);
+  const dirty = savedSession !== JSON.stringify(session);
+  const saving = saveStatus === 'Saving...';
+  useEffect(() => {
+    if (!dirty) return;
+    const confirmNavigation = event => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', confirmNavigation);
+    return () => window.removeEventListener('beforeunload', confirmNavigation);
+  }, [dirty]);
+
+  async function saveChanges(closeAfterSave = false) {
+    setSaveStatus('Saving...');
+    try {
+      if (await onSave() !== true) throw new Error('Save failed. Try again.');
+      setSavedSession(JSON.stringify(session));
+      setSaveStatus('Saved');
+      if (closeAfterSave) onClose();
+    } catch (error) { setSaveStatus(error.message || 'Save failed. Try again.'); }
+  }
   const [librarySearch, setLibrarySearch] = useState('');
   const [libraryScope, setLibraryScope] = useState('project');
   const [selectedMixId, setSelectedMixId] = useState(null);
@@ -189,7 +210,7 @@ export default function ProducerCanvas({
     <div className="producer-canvas" role="dialog" aria-modal="true" aria-label="Producer canvas">
       <header className="producer-topbar">
         <div className="producer-brand">
-          <button className="producer-icon-button" onClick={onClose} disabled={rendering || uploading} title="Back to project"><ArrowLeft size={19} /></button>
+          <button className="producer-icon-button" onClick={() => dirty ? setConfirmExit(true) : onClose()} disabled={rendering || uploading || saving} aria-label="Back to project" title="Back to project"><ArrowLeft size={19} /></button>
           <div className="producer-brand-mark"><SlidersHorizontal size={19} /></div>
           <div><span>Producer Canvas</span><strong>{project?.name || project?.title || 'Untitled session'}</strong></div>
         </div>
@@ -204,14 +225,25 @@ export default function ProducerCanvas({
         </div>
 
         <div className="producer-actions">
-          <button onClick={onSave} disabled={uploading || rendering}><Save size={16} /> Save</button>
-          <button className="producer-render" onClick={() => { setSelectedMixId(null); onPlayingChange(false); onRender(); }} disabled={rendering || uploading || !audibleTracks.length || sessionIssues.length > 0}>
+          <button onClick={() => saveChanges()} disabled={uploading || rendering || saving}><Save size={16} /> Save changes</button>
+          <button className="producer-render" onClick={async () => {
+            setSelectedMixId(null); onPlayingChange(false);
+            const committed = await onRender();
+            if (committed) { setSavedSession(JSON.stringify(committed)); setSaveStatus('Saved'); }
+          }} disabled={rendering || uploading || saving || !audibleTracks.length || sessionIssues.length > 0}>
             {rendering ? <Loader2 size={16} className="spin" /> : <WandSparkles size={16} />}
-            {rendering ? 'Rendering…' : 'Render mix'}
+            {rendering ? 'Rendering…' : 'Render mix · 10 credits'}
           </button>
         </div>
       </header>
 
+      {(saveStatus || dirty) && <div className="producer-save-notice" role="status">{saveStatus === 'Saved' && dirty ? 'Unsaved mix changes' : saveStatus || 'Unsaved mix changes'}</div>}
+      {confirmExit && <div className="producer-save-notice" role="group" aria-label="Unsaved mix changes">
+        <p>You have unsaved mix changes.</p>
+        <button type="button" autoFocus onClick={() => saveChanges(true)} disabled={saving}>Save and close</button>
+        <button type="button" onClick={() => setConfirmExit(false)} disabled={saving}>Keep editing</button>
+        <button type="button" onClick={() => onClose({ discard: true })} disabled={saving}>Close without saving</button>
+      </div>}
       <main className="producer-body">
         <section className="producer-arrangement">
           <div className="producer-section-heading">
@@ -224,7 +256,7 @@ export default function ProducerCanvas({
           </div>
 
           <section className="producer-review" aria-label="Mix review">
-            <div className="producer-review-heading"><strong>Listen to your saved mix</strong><span role="status">{mixIssue || (matchesCurrent ? 'Current settings rendered' : selectedMix ? 'Settings changed or older mix — render to hear current settings' : 'Render your first mix to listen')}</span></div>
+            <div className="producer-review-heading"><strong>Listen to your saved mix</strong><span role="status">{mixIssue || (matchesCurrent ? 'Current settings rendered' : selectedMix ? 'Mix changes pending. Render to hear them.' : 'Render your first mix to listen')}</span></div>
             <p>Playback and download use the same rendered file, including pan, fades, vocal ducking and master processing. Render again after changing controls. BPM and key are session notes, not automatic time-stretch or pitch correction.</p>
             <p>New renders use 10 Studio credits; administrator exemptions apply. Replaying or downloading an existing mix uses no generation credits.</p>
             {selectedMix && <>
@@ -243,7 +275,7 @@ export default function ProducerCanvas({
           <div className="producer-track-stack">
             {sessionIssues.length > 0 && <div className="producer-session-errors" role="alert"><strong>Adjust your trim points before rendering</strong>{sessionIssues.map((issue, index) => <p key={index}>{issue}</p>)}</div>}
             {tracks.length ? tracks.map((track, index) => (
-              <ProducerTrack key={track.id} track={track} index={index} onChange={updateTrack} onRemove={removeTrack} disabled={rendering || uploading} />
+              <ProducerTrack key={track.id} track={track} index={index} onChange={updateTrack} onRemove={removeTrack} disabled={rendering || uploading || saving} />
             )) : (
               <div className="producer-empty">
                 <Headphones size={34} />

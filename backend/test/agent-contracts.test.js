@@ -41,8 +41,8 @@ test('canvas media regeneration uses provider contracts and fails closed', () =>
   assert.match(canvas, /durationSeconds: asset\.settings\?\.duration \|\| 90/);
   assert.match(canvas, /isBrainPhase: true/);
   assert.match(canvas, /agentId: 'beat-arch'/);
-  assert.match(canvas, /vocalGenerationRequest\(/);
-  assert.match(canvas, /requestVocalGeneration\(/);
+  assert.match(canvas, /onOpenVoice\(\)/);
+  assert.doesNotMatch(canvas, /requestVocalGeneration\(/);
   assert.match(canvas, /Idempotency-Key/);
   assert.match(canvas, /without returning playable audio/);
   assert.match(canvas, /without returning a usable image/);

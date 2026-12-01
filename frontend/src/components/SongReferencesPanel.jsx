@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic } from 'lucide-react';
 import VoiceSampleRecorder from './VoiceSampleRecorder';
+import ReferencePlayer from './VoiceReferencePlayer';
+import { readVoiceReferenceAudio } from '../services/voiceReferenceAudio';
 import VocalTakePlayer from './VocalTakePlayer';
 
 const uploadFormats = {
@@ -35,43 +37,6 @@ const practiceVerses = {
   spoken: ['I took the long way home tonight.', 'The windows were open, the air was warm,', 'and a melody followed me down the block.'],
   musical: ['I took the long way home tonight,', 'watched the river carry every light.', 'I kept a little rhythm in my shoes,', 'held a melody I didn’t want to lose.', 'When the morning finds me wide awake,', 'I’ll sing a little louder for my own sake.'],
 };
-
-function ReferencePlayer({ reference, label, loadAudio, onPlay }) {
-  const [fallbackUrl, setFallbackUrl] = useState('');
-  const [status, setStatus] = useState(reference.url ? 'direct' : 'unavailable');
-  const load = useRef(null);
-  const backup = useRef('');
-  useEffect(() => () => {
-    load.current?.abort();
-    if (backup.current) URL.revokeObjectURL(backup.current);
-  }, []);
-  async function recover() {
-    if (load.current) return;
-    const controller = new AbortController();
-    load.current = controller;
-    setStatus('loading');
-    try {
-      const blob = await loadAudio(reference.id, controller.signal);
-      if (controller.signal.aborted) return;
-      if (backup.current) URL.revokeObjectURL(backup.current);
-      backup.current = URL.createObjectURL(blob);
-      setFallbackUrl(backup.current);
-      setStatus('ready');
-    } catch {
-      if (!controller.signal.aborted) setStatus('unavailable');
-    } finally {
-      load.current = null;
-    }
-  }
-  return <div className="voice-reference-player">
-    {(fallbackUrl || reference.url) && <audio controls src={fallbackUrl || reference.url} preload="none" onPlay={onPlay} aria-label={label}
-      onError={() => { if (status === 'direct') void recover(); else if (status === 'ready') setStatus('unavailable'); }} />}
-    {status === 'loading' && <p role="status">Recovering playback…</p>}
-    {status === 'ready' && <p role="status">Playback recovered. Press Play.</p>}
-    {status === 'unavailable' && <><p role="status">Playback could not open. Retry the saved audio.</p>
-      <button type="button" onClick={recover}>Retry playback</button></>}
-  </div>;
-}
 
 export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid, accountId, references, onReferencesChange,
   voiceSource, onVoiceSourceChange, voiceStyle, onVoiceStyleChange, personalReferenceId, onPersonalReferenceChange, onLibraryChange,
@@ -196,19 +161,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     return { assetId: result.assetId, url: result.url, name: audioFile.name };
   }
 
-  async function loadReferenceAudio(id, signal) {
-    if (!accountId || currentUid() !== accountId) throw new Error('Sign in to play your voice sample.');
-    const headers = await getHeaders();
-    if (!headers.Authorization || currentUid() !== accountId) throw new Error('Your account changed.');
-    const response = await fetch(`${backendUrl}/api/v2/singing-references/${encodeURIComponent(id)}/audio`, {
-      headers, signal: typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : signal,
-      cache: 'no-store',
-    });
-    if (!response.ok || currentUid() !== accountId) throw new Error('Your voice sample could not be opened.');
-    const blob = await response.blob();
-    if (!blob.size || currentUid() !== accountId) throw new Error('Your voice sample is unavailable.');
-    return blob;
-  }
+  const loadReferenceAudio = (id, signal) => readVoiceReferenceAudio({ backendUrl, getHeaders, currentUid, accountId, id, signal });
 
   function addReference(event) {
     const audioFile = event.target.files?.[0]; event.target.value = '';

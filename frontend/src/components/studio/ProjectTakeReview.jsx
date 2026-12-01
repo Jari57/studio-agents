@@ -4,12 +4,13 @@ import { useSongAudioMetadata } from '../../utils/useSongAudioMetadata';
 
 const audioLabels = { master: 'Master', vocal: 'Vocal', accompaniment: 'Accompaniment' };
 
-export default function ProjectTakeReview({ takes, onMix, onRemoveTake }) {
+export default function ProjectTakeReview({ takes, onMix, onRemoveTake, onUseTake }) {
   const [takeId, setTakeId] = useState('');
   const [track, setTrack] = useState('master');
   const [removalId, setRemovalId] = useState(null);
   const [removing, setRemoving] = useState(false);
   const [removalError, setRemovalError] = useState('');
+  const [switching, setSwitching] = useState(false);
   const [removalNotice, setRemovalNotice] = useState('');
   const take = takes.find(item => item.id === takeId) || takes[0];
   const sources = Object.keys(audioLabels).filter(key => take?.[key]);
@@ -37,9 +38,10 @@ export default function ProjectTakeReview({ takes, onMix, onRemoveTake }) {
   return (
     <section className="project-take-review" aria-labelledby="project-take-heading" style={{ padding: '16px', borderBottom: '1px solid var(--studio-border)' }}>
       <h2 id="project-take-heading" tabIndex={-1} style={{ fontSize: '1.05rem', margin: '0 0 12px' }}>Listen to your takes</h2>
+      <audio key={source} controls preload="metadata" src={source} aria-label={`Play ${audioLabels[selected].toLowerCase()}`} style={{ width: '100%' }} />
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'end' }}>
         <label style={{ minWidth: 0 }}>Take<br />
-          <select aria-label="Take" value={take.id} disabled={removing} onChange={event => {
+          <select aria-label="Take" value={take.id} disabled={removing || switching} onChange={event => {
             setTakeId(event.target.value); setTrack('master'); setRemovalId(null); setRemovalError(''); setRemovalNotice('');
           }} style={{ maxWidth: '100%', minHeight: 44 }}>
             {takes.map((item, index) => <option key={item.id} value={item.id}>
@@ -52,8 +54,18 @@ export default function ProjectTakeReview({ takes, onMix, onRemoveTake }) {
             {sources.map(key => <option key={key} value={key}>{audioLabels[key]}</option>)}
           </select>
         </label>
-        <button type="button" className="btn-pill glass" onClick={onMix}>{take.id === 'current' ? 'Open mixer' : 'Open current mix'}</button>
-        {onRemoveTake && take.id !== 'current' && !confirmRemoval && <button type="button" className="btn-pill glass"
+        {onMix && <button type="button" className="btn-pill glass" onClick={onMix}>{take.id === 'current' ? 'Open mixer' : 'Open current mix'}</button>}
+        {onUseTake && take.id !== 'current' && <button type="button" className="btn-pill glass" disabled={switching || removing}
+          onClick={async () => {
+            setSwitching(true);
+            try {
+              if (await onUseTake(take.id)) {
+                setTakeId(''); setTrack('master'); setRemovalId(null);
+                setRemovalNotice('This take is now the current song.');
+              }
+            } finally { setSwitching(false); }
+          }}>{switching ? 'Saving take...' : 'Use this take'}</button>}
+        {onRemoveTake && take.id !== 'current' && !confirmRemoval && <button disabled={switching} type="button" className="btn-pill glass"
           onClick={() => setRemovalId(take.id)}>Remove take</button>}
       </div>
       {confirmRemoval && take.id !== 'current' && <div>
@@ -63,7 +75,6 @@ export default function ProjectTakeReview({ takes, onMix, onRemoveTake }) {
       </div>}
       {removalError && <p role="alert">{removalError}</p>}
       {removalNotice && <p role="status">{removalNotice}</p>}
-      <audio key={source} controls preload="metadata" src={source} aria-label={`Play ${audioLabels[selected].toLowerCase()}`} style={{ width: '100%', marginTop: '12px' }} />
       {issue && <p role="status" style={{ color: 'var(--studio-muted)', margin: '6px 0 0' }}>{issue}</p>}
     </section>
   );
