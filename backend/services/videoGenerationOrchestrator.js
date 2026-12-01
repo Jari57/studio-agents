@@ -8,7 +8,8 @@ const Replicate = require('replicate');
 const path = require('path');
 const fs = require('fs');
 const { spawnSync } = require('child_process');
-const { analyzeMusicBeats } = require('./beatDetectionService');
+const { randomUUID } = require('node:crypto');
+const { analyzeWavFile, ensurePcmWav } = require('./beatDetectionService');
 const {
   composeVideoWithBeats,
   createBeatSyncedVideo,
@@ -366,20 +367,17 @@ async function generateSyncedMusicVideo(
   imageUrl = null,
   videoUrl = null
 ) {
-  const tempDir = path.join(__dirname, '../../backend', 'temp');
+  const tempRoot = path.join(__dirname, '../../backend', 'temp');
+  let tempDir;
   const outputDir = path.join(__dirname, '../../backend', 'videos');
   const pipelineStartedAt = Date.now();
   const phaseMs = {};
   
-  // Create directories
-  [tempDir, outputDir].forEach(dir => {
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
-    }
-  });
-
   try {
     ensureFfmpegAvailable(logger);
+    fs.mkdirSync(tempRoot, { recursive: true });
+    fs.mkdirSync(outputDir, { recursive: true });
+    tempDir = fs.mkdtempSync(path.join(tempRoot, 'music-video-'));
 
     if (logger) logger.info('Starting synced music video generation', {
       duration: requestedDuration,
@@ -388,39 +386,11 @@ async function generateSyncedMusicVideo(
       providerTimeoutMs: REPLICATE_SEGMENT_TIMEOUT_MS
     });
 
-    // Step 1: Analyze music beats
-    if (logger) logger.info('Step 1: Analyzing music beats...');
-    let phaseStartedAt = Date.now();
-    const beatAnalysis = await analyzeMusicBeats(audioUrl, logger);
-    phaseMs.beatAnalysis = durationMs(phaseStartedAt);
-
-    // If the analyzer could not read the file it returns bpm 120 and no beats.
-    // A synced video still needs cut points, so fall back to a metronomic grid
-    // at the detected/default BPM instead of shipping an unsynced render.
-    if (!Array.isArray(beatAnalysis.beats) || beatAnalysis.beats.length === 0) {
-      const bpm = Number(beatAnalysis.bpm) > 0 ? Number(beatAnalysis.bpm) : 120;
-      const beatIntervalMs = 60000 / bpm;
-      beatAnalysis.beats = Array.from(
-        { length: Math.max(1, Math.floor((requestedDuration * 1000) / beatIntervalMs)) },
-        (_, i) => Math.round(i * beatIntervalMs)
-      );
-      beatAnalysis.bpm = bpm;
-      beatAnalysis.synthesizedGrid = true;
-      if (logger) logger.warn('Beat analysis returned no markers; using BPM grid', { bpm, beats: beatAnalysis.beats.length, reason: beatAnalysis.error });
-    }
-    
-    if (logger) logger.info('Beat analysis complete', {
-      bpm: beatAnalysis.bpm,
-      beats: beatAnalysis.beats.length,
-      confidence: beatAnalysis.confidence,
-      durationMs: phaseMs.beatAnalysis
-    });
-
     // Download audio for sync. A "synced music video" without its requested
     // audio is not a successful asset, so this is a hard contract instead of a
     // warning/fallback.
-    const localAudioPath = path.join(tempDir, `audio_${Date.now()}.mp3`);
-    phaseStartedAt = Date.now();
+    const localAudioPath = path.join(tempDir, 'soundtrack.mp3');
+    let phaseStartedAt = Date.now();
     try {
       if (logger) logger.info('Downloading audio for sync...', { url: audioUrl.substring(0, 50) });
       await downloadFile(audioUrl, localAudioPath);
@@ -433,9 +403,21 @@ async function generateSyncedMusicVideo(
       );
     }
 
-    // Step 2: Determine video segmentation strategy
-    let videoSegments = [];
-    const timelineSegments = Math.max(1, Math.ceil(requestedDuration / 6));
+    phaseStartedAt = Date.now();
+    let beatAnalysis;
+    try {
+      beatAnalysis = analyzeWavFile(ensurePcmWav(localAudioPath, logger));
+    } catch (error) {
+      beatAnalysis = { bpm: null, beats: [] };
+      if (logger) logger.warn('Using timed cuts because no onsets could be analyzed', { error: error.message });
+    }
+    phaseMs.beatAnalysis = durationMs(phaseStartedAt);
+
+    const audioMetadata = await getVideoMetadata(localAudioPath, logger).catch(() => null);
+    const audioDuration = Number(audioMetadata?.duration || beatAnalysis.duration);
+    const editDuration = audioDuration > 0 ? Math.min(requestedDuration, audioDuration) : requestedDuration;
+    const detectedBeats = beatAnalysis.source === 'detected' ? beatAnalysis.beats : [];
+    const timelineSegments = Math.max(1, Math.ceil(editDuration / 6));
     // Video-01 regularly takes 90+ seconds per six-second shot. Generating
     // every timeline segment serially made a 30-second video take ~10 minutes.
     // Generate at most two distinct shots, then edit/repeat them to length.
@@ -457,7 +439,7 @@ async function generateSyncedMusicVideo(
 
     // Generate video segments
     phaseStartedAt = Date.now();
-    videoSegments = await generateVideoSegments(
+    const videoSegments = await generateVideoSegments(
       segmentPrompts,
       6,
       replicateKey,
@@ -472,7 +454,7 @@ async function generateSyncedMusicVideo(
     
     const outputVideoPath = path.join(
       outputDir,
-      `music-video_${Date.now()}.mp4`
+      `music-video_${randomUUID()}.mp4`
     );
 
     // Download video segments for local composition
@@ -485,11 +467,7 @@ async function generateSyncedMusicVideo(
         if (logger) logger.info(`Downloading segment ${i + 1}/${videoSegments.length}...`);
         await downloadFile(videoSegments[i].url, segPath);
         
-        downloadedSourceSegments.push({
-          path: segPath,
-          duration: videoSegments[i].duration,
-          beatMarkers: alignBeatsToSegment(beatAnalysis.beats, i, timelineSegments)
-        });
+        downloadedSourceSegments.push({ path: segPath });
       } catch (dlError) {
         throw errorWithCode(
           `Could not download generated source shot ${i + 1}: ${dlError.message}`,
@@ -500,77 +478,18 @@ async function generateSyncedMusicVideo(
     }
     phaseMs.segmentDownloads = durationMs(phaseStartedAt);
 
-    // Tile the bounded source shots across the requested timeline. This keeps
-    // the full audio/video duration while avoiding six paid, slow generations.
-    const downloadedSegments = Array.from({ length: timelineSegments }, (_, i) => ({
-      ...downloadedSourceSegments[i % downloadedSourceSegments.length],
-      beatMarkers: alignBeatsToSegment(beatAnalysis.beats, i, timelineSegments)
-    }));
-
-    // Compose with beat sync. A failed composition means the requested full
-    // duration was not created, so falling back to a six-second source shot would
-    // be a false success.
-    let finalVideoUrl = videoSegments[0].url;
+    const scenes = planMusicVideoCuts(editDuration, detectedBeats, downloadedSourceSegments.length);
     phaseStartedAt = Date.now();
+    let finalVideoUrl;
     try {
-      const composed = await composeVideoWithBeats(
-        downloadedSegments,
-        localAudioPath,
-        outputVideoPath,
-        beatAnalysis.beats,
-        logger
-      );
-      finalVideoUrl = composed.outputPath;
+      finalVideoUrl = await renderMusicVideoEdit(downloadedSourceSegments, localAudioPath, scenes, outputVideoPath);
       phaseMs.composition = durationMs(phaseStartedAt);
-
-      if (logger) logger.info('Video composition successful', {
-        output: finalVideoUrl,
-        durationMs: phaseMs.composition
-      });
     } catch (composeError) {
       phaseMs.composition = durationMs(phaseStartedAt);
-      throw errorWithCode(
-        `Video composition failed: ${composeError.message}`,
-        'COMPOSITION_FAILED'
-      );
+      throw errorWithCode(`Video composition failed: ${composeError.message}`, 'COMPOSITION_FAILED');
     }
 
-    // Step 4: Apply beat sync effects. This route promises a synced video; a
-    // failure here is not silently downgraded to an unsynced result.
-    if (logger) logger.info('Step 4: Applying beat sync effects...');
-    
-    const syncedVideoPath = path.join(
-      outputDir,
-      `music-video-synced_${Date.now()}.mp4`
-    );
-
-    phaseStartedAt = Date.now();
-    try {
-      const synced = await createBeatSyncedVideo(
-        finalVideoUrl,
-        localAudioPath,
-        beatAnalysis.beats,
-        syncedVideoPath,
-        logger
-      );
-
-      finalVideoUrl = synced.outputPath;
-      phaseMs.beatSync = durationMs(phaseStartedAt);
-
-      if (logger) logger.info('Beat sync applied', {
-        beats: synced.beatCount,
-        durationMs: phaseMs.beatSync
-      });
-    } catch (syncError) {
-      phaseMs.beatSync = durationMs(phaseStartedAt);
-      throw errorWithCode(
-        `Beat sync failed: ${syncError.message}`,
-        'BEAT_SYNC_FAILED'
-      );
-    }
-
-    // Step 5: Get final metadata
-    if (logger) logger.info('Step 5: Finalizing video...');
+    if (logger) logger.info('Finalizing music video metadata');
     
     let metadata = {};
     let metadataWarning = null;
@@ -589,11 +508,12 @@ async function generateSyncedMusicVideo(
       success: true,
       quality: 'complete',
       videoUrl: finalVideoUrl,
-      duration: Math.min(requestedDuration, metadata.duration || requestedDuration),
+      duration: Math.min(editDuration, metadata.duration || editDuration),
       requestedDuration,
       bpm: beatAnalysis.bpm,
-      beatCount: beatAnalysis.beats.length,
-      segments: timelineSegments,
+      beatCount: detectedBeats.length,
+      cutTimesMs: scenes.slice(0, -1).map(scene => scene.cutAtMs),
+      segments: scenes.length,
       generatedSegments: videoSegments.length,
       metadata,
       ...(metadataWarning ? { metadataWarning } : {}),
@@ -619,6 +539,12 @@ async function generateSyncedMusicVideo(
     };
     if (logger) logger.error('Music video generation failed', failure);
     throw failure;
+  } finally {
+    if (tempDir) {
+      await fs.promises.rm(tempDir, { recursive: true, force: true }).catch(error => {
+        if (logger) logger.warn('Could not clean up temporary music video inputs', { error: error.message });
+      });
+    }
   }
 }
 
@@ -640,8 +566,8 @@ function generateSegmentedPrompts(basePrompt, numSegments, bpm, logger) {
 
   for (let i = 0; i < numSegments; i++) {
     const transitionType = transitions[Math.min(i, transitions.length - 1)];
-    const styleModifier = bpm > 110 ? 'strobe lights, clubbing atmosphere, high energy' : 'smooth cinematic motion, slow pan';
-    const prompt = `${cloneEnforcement} ${basePrompt} (${transitionType}, ${styleModifier}, BPM ${bpm}, segment ${i + 1}/${numSegments}, 16:9)`;
+    const styleModifier = i === 0 ? 'clear establishing composition and controlled camera movement' : 'complementary closer framing, same lighting and palette, more dynamic motion';
+    const prompt = `${cloneEnforcement} ${basePrompt} (${transitionType}, ${styleModifier}, ${bpm ? 'BPM ' + bpm + ', ' : ''}segment ${i + 1}/${numSegments}, 16:9)`;
     prompts.push(prompt);
 
     if (logger) logger.debug(`Segment ${i + 1} prompt:`, { prompt: prompt.substring(0, 80) });
@@ -650,23 +576,10 @@ function generateSegmentedPrompts(basePrompt, numSegments, bpm, logger) {
   return prompts;
 }
 
-/**
- * Align beat markers to specific video segment
- */
-function alignBeatsToSegment(allBeats, segmentIndex, totalSegments) {
-  const segmentDuration = (allBeats[allBeats.length - 1] || 30000) / totalSegments;
-  const segmentStart = segmentIndex * segmentDuration;
-  const segmentEnd = (segmentIndex + 1) * segmentDuration;
-
-  return allBeats.filter(beat => beat >= segmentStart && beat < segmentEnd)
-    .map(beat => beat - segmentStart); // Relative to segment start
-}
-
 module.exports = {
   generateVideoSegments,
   generateSingleVideo,
   generateSyncedMusicVideo,
   generateSegmentedPrompts,
-  alignBeatsToSegment,
   REPLICATE_SEGMENT_TIMEOUT_MS
 };

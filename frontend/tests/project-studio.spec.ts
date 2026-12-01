@@ -114,3 +114,18 @@ test('studio swipes do not dismiss an open song brief', async ({ page }) => {
   await expect(page).toHaveURL(/#\/studio\/mystudio$/);
   await expect(brief).toHaveValue('Keep this draft on screen');
 });
+
+test('starting another song resets an unassigned orchestrator session', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('studio_guest_mode', 'true');
+    localStorage.setItem('cookie_consent', 'true');
+  });
+  await page.goto('/#/studio/mystudio');
+  const createSong = page.getByRole('button', { name: 'Create a song', exact: true });
+  await createSong.click();
+  const brief = page.getByRole('textbox', { name: 'Describe your song' });
+  await brief.fill('Draft from the previous song');
+  await page.getByRole('button', { name: 'Close orchestrator', exact: true }).click();
+  await createSong.click();
+  await expect(brief).toBeEmpty();
+});

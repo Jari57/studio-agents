@@ -558,6 +558,7 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
 
   // --- UI TOGGLES & INTERACTION ---
   const [showOrchestrator, setShowOrchestrator] = useState(false);
+  const [orchestratorSession, setOrchestratorSession] = useState(0);
   const [vocalEntry, setVocalEntry] = useState(null);
   const vocalEntryForProject = vocalEntry?.projectId === (selectedProject?.id ?? null) ? vocalEntry : null;
   const [showStudioSession, setShowStudioSession] = useState(false);
@@ -2255,12 +2256,10 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
   const [showProjectWizard, setShowProjectWizard] = useState(false);
   const [projectWizardStep, setProjectWizardStep] = useState(1);
   
-  // Open the orchestrator for a brand-new project. The orchestrator is keyed on
-  // selectedProject.id, so clearing the selection first guarantees a clean
-  // remount with no lyrics/beat/vocals/visuals carried over from the last
-  // project. Paths that intentionally continue an existing project (project
-  // canvas "load into orchestrator") call setShowOrchestrator(true) directly.
+  // Auto-saving a new song can leave the editor unassigned. Reset even when
+  // the selected project ID is already empty.
   const openFreshOrchestrator = () => {
+    setOrchestratorSession(session => session + 1);
     setVocalEntry(null);
     setSelectedProject(null);
     setShowOrchestrator(true);
@@ -14191,7 +14190,7 @@ ABSOLUTE RULES (violating any = failure):
         {/* Studio Orchestrator (New Clean Interface) */}
         <Suspense fallback={<LazyFallback />}>
           <StudioOrchestrator
-            key={`${user?.uid || 'guest'}:${selectedProject?.id || 'unassigned'}:${vocalEntryForProject ? 'my-voice' : 'default'}`}
+            key={`${user?.uid || 'guest'}:${selectedProject?.id || 'unassigned'}:${vocalEntryForProject ? 'my-voice' : 'default'}:${orchestratorSession}`}
             isOpen={showOrchestrator}
             vocalEntry={vocalEntryForProject}
             onClose={() => {
@@ -14213,7 +14212,8 @@ ABSOLUTE RULES (violating any = failure):
             existingProject={selectedProject}
             projects={projects}
             onSwitchProject={(project) => {
-              setSelectedProject(project);
+              if (project) setSelectedProject(project);
+              else openFreshOrchestrator();
             }}
             onSaveToProject={(project, options) => saveOrchestratorProject(project, {
               uid: user?.uid, baseline: selectedProject, selectedId: selectedProject?.id, selectInitial: options?.selectInitial

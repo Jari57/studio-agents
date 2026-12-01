@@ -175,6 +175,65 @@ async function composeVideoWithBeats(
   });
 }
 
+
+const MUSIC_VIDEO_FPS = 30;
+
+function planMusicVideoCuts(duration, beatMarkers, shotCount) {
+  const fps = MUSIC_VIDEO_FPS;
+  const totalFrames = Math.max(1, Math.ceil(duration * fps));
+  const beats = beatMarkers.map(ms => Math.round(ms * fps / 1000)).sort((a, b) => a - b);
+  const scenes = [];
+
+  // Let shots breathe, preferring a nearby onset over a regular timed cut.
+  for (let start = 0; start < totalFrames;) {
+    let end = Math.min(start + 6 * fps, totalFrames);
+    if (end < totalFrames) {
+      const latest = Math.min(end, totalFrames - fps);
+      const target = start + 4.5 * fps;
+      const candidates = beats.filter(beat => beat >= start + 3 * fps && beat <= latest);
+      end = candidates.reduce((best, beat) => best === null || Math.abs(beat - target) < Math.abs(best - target) ? beat : best, null) ?? latest;
+    }
+    scenes.push({ source: scenes.length % shotCount, frames: end - start, cutAtMs: Math.round(end * 1000 / fps) });
+    start = end;
+  }
+  return scenes;
+}
+
+async function renderMusicVideoEdit(shots, audioPath, scenes, outputPath) {
+  const render = ffmpeg();
+  const filters = [];
+  shots.forEach((shot, source) => {
+    render.input(shot.path);
+    const occurrences = scenes.map((scene, i) => scene.source === source ? i : -1).filter(i => i >= 0);
+    if (!occurrences.length) return;
+    const labels = occurrences.map(i => `[shot${i}]`).join('');
+    const split = occurrences.length > 1 ? `,split=${occurrences.length}` : '';
+    const normalize = `fps=${MUSIC_VIDEO_FPS},scale=1280:720:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p`;
+    filters.push(`[${source}:v]${normalize},tpad=stop_mode=clone:stop_duration=6${split}${labels}`);
+  });
+  scenes.forEach((scene, i) => {
+    filters.push(`[shot${i}]trim=end_frame=${scene.frames},setpts=PTS-STARTPTS[scene${i}]`);
+  });
+  const sceneInputs = scenes.map((_, i) => `[scene${i}]`).join('');
+  filters.push(`${sceneInputs}concat=n=${scenes.length}:v=1:a=0[edit]`);
+
+  return new Promise((resolve, reject) => {
+    render.input(audioPath)
+      .complexFilter(filters, 'edit')
+      .outputOptions([
+        '-filter_complex_threads 2', `-map ${shots.length}:a:0`, '-shortest',
+        '-c:v libx264', '-preset fast', '-crf 20', '-c:a aac', '-b:a 192k', '-movflags +faststart'
+      ])
+      .output(outputPath)
+      .once('end', () => resolve(outputPath))
+      .once('error', (err, _stdout, stderr) => {
+        fs.unlink(outputPath, () => {});
+        reject(new Error(describeFfmpegError(err, stderr)));
+      })
+      .run();
+  });
+}
+
 /**
  * Add synchronized cuts/transitions at beat markers
  * Creates keyframe markers for beat-synced scene changes
@@ -341,6 +400,8 @@ async function getVideoMetadata(videoPath, logger) {
 
 module.exports = {
   composeVideoWithBeats,
+  planMusicVideoCuts,
+  renderMusicVideoEdit,
   createBeatSyncedVideo,
   normalizeVideo,
   getVideoMetadata,
