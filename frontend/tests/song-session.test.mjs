@@ -23,7 +23,7 @@ test('the actual save wrapper acknowledges its submitted master/settings snapsho
   const currentSongSignatureRef = { current: songStateSignature(state) }, savedSongSignatureRef = { current: null };
   const confirm = runInNewContext(`${code}\nconfirmProjectSave`, { withProductionConfig, mergeProductionAssets, confirmCloudProjectSave, songStateSignature,
     selectedAgents: { lyrics: 'ghost', audio: 'beat' }, quickMode: true, quickOutcome: 'song', quickGenre: 'Salsa',
-    currentSongSignatureRef, currentSongSessionRef: { current: session }, outputsRef: { current: state.outputs }, mediaUrlsRef: { current: state.mediaUrls },
+    currentSongSignatureRef, videoSoundtrackRef: { current: null }, currentSongSessionRef: { current: session }, outputsRef: { current: state.outputs }, mediaUrlsRef: { current: state.mediaUrls },
     savedSongSignatureRef, existingProject: { assets: [] }, productionAssetIdentityRef: { current: new Map() },
   });
   let submitted, release;

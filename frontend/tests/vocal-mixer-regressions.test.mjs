@@ -72,7 +72,7 @@ test('mixer renders playable historical masters, honest add-track controls and r
   const source = readFileSync(new URL('../src/components/studio/ProducerCanvas.jsx', import.meta.url), 'utf8');
   const body = source.replace(/^import[\s\S]*?;\s*/gm, '').replace('export default function', 'function');
   const { outputText } = ts.transpileModule(body, { compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 }, fileName: 'ProducerCanvas.jsx' });
-  const Canvas = runInNewContext(`${outputText}\nProducerCanvas`, { React, ...React, ...icons, ...producer, songAudioIssue, useSongAudioMetadata, ProducerControl: () => null });
+  const Canvas = runInNewContext(`${outputText}\nProducerCanvas`, { React, ...React, ...icons, ...producer, songAudioIssue, useSongAudioMetadata, useBalancePreview: () => ({ available: false }), ProducerControl: () => null });
   const project = { id: 'p', assets: [{ type: 'master', title: 'Original song master', audioUrl: 'https://example.test/master.mp3' }], outputs: { lyrics: 'My recovered verse' } };
   const session = producer.initialProducerSession(project);
   assert.equal(session.lyricsDraft, 'My recovered verse');

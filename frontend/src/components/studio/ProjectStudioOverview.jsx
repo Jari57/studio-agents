@@ -10,9 +10,9 @@ import { readVoiceReferenceAudio } from '../../services/voiceReferenceAudio';
 import { auth } from '../../firebase';
 import ProjectTakeReview from './ProjectTakeReview';
 
-function AssetRow({ icon: Icon, title, available, children }) {
+function AssetRow({ icon: Icon, title, available, defaultOpen, onToggle, children }) {
   return (
-    <details className="studio-project-row">
+    <details className="studio-project-row" open={defaultOpen} onToggle={onToggle}>
       <summary><Icon size={17} aria-hidden="true" /><strong>{title}</strong><span>{available ? 'Available' : 'Not added'}</span></summary>
       <div className="studio-project-row-body">{children}</div>
     </details>
@@ -20,7 +20,7 @@ function AssetRow({ icon: Icon, title, available, children }) {
 }
 
 export default function ProjectStudioOverview({
-  project, takes, status, onBack, onMix, onCreate, onOpenVoice, onRemoveTake, onUseTake,
+  project, takes, status, onBack, onMix, onCreate, onOpenVoice, onRevise, onRemoveTake, onUseTake,
   onUpload, onSave, onDetails, onLibrary, getHeaders, formatAudioSrc, formatImageSrc, formatVideoSrc, toast,
 }) {
   const { media, outputs } = restoreProjectOutputs(project);
@@ -39,7 +39,23 @@ export default function ProjectStudioOverview({
   const [name, setName] = useState('');
   const [saveState, setSaveState] = useState(null);
   const [busyExport, setBusyExport] = useState('');
+  const [exportResult, setExportResult] = useState(null);
   const [job, setJob] = useState(null);
+  const sectionKey = 'studio-canvas-sections:' + (auth.currentUser?.uid || 'guest') + ':' + project.id;
+  const [openSections, setOpenSections] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem(sectionKey)) || {}; }
+    catch { return {}; }
+  });
+  function savedRow(id) {
+    return { defaultOpen: Boolean(openSections[id]), onToggle: event => {
+      const open = event.currentTarget.open;
+      setOpenSections(current => current[id] === open ? current : { ...current, [id]: open });
+    } };
+  }
+  useEffect(() => {
+    try { sessionStorage.setItem(sectionKey, JSON.stringify(openSections)); }
+    catch { /* local preference only */ }
+  }, [openSections, sectionKey]);
   const saveLocked = useRef(false);
 
   useEffect(() => {
@@ -86,6 +102,7 @@ export default function ProjectStudioOverview({
         backendUrl: BACKEND_URL, headers: await getHeaders(), projectName: project.name, bpm: project.bpm,
         masterUrl: master, beatUrl: beat, vocalsUrl: voice, cover, video, lyrics,
       });
+      if (kind === 'stems') setExportResult({ master, voice, beat, alignment });
       toast.success(alignment === 'corrected' || alignment === 'already-aligned' ? 'Stems aligned to the master.'
         : kind === 'stems' ? 'Stems downloaded. Check timing when importing.' : 'Download ready.');
     } catch (error) {
@@ -158,6 +175,11 @@ export default function ProjectStudioOverview({
         {master && status === 'Needs review' && <p role="status">The saved master may be short or unavailable. Check the player before exporting.</p>}
         {needsResume && <p role="status">{job.steps?.find(step => step.status === 'error')?.label || 'Production paused'}. Open production to review and resume.</p>}
         {inProgress && <p role="status">A production is in progress.</p>}
+        {exportResult && exportResult.master === master && exportResult.voice === voice && exportResult.beat === beat && <p role="status">
+          {['corrected', 'already-aligned'].includes(exportResult.alignment)
+            ? 'DAW stems are aligned to this master. Import them at the same start point.'
+            : 'Stem alignment could not be confirmed for this master.'}
+        </p>}
         {!master && !needsResume && !inProgress && <p>{voice || beat ? 'Your tracks are ready to review.' : 'Start with a song idea or add a file you already have.'}</p>}
         <div className="project-studio-actions">
           {(needsResume || inProgress || !master) && <button type="button" className="project-studio-primary" onClick={onCreate}>
@@ -178,11 +200,13 @@ export default function ProjectStudioOverview({
       <div className="project-studio-sections">
         <section aria-labelledby="project-audio-heading">
           <h2 id="project-audio-heading">Audio</h2>
-          <AssetRow icon={Mic} title="Vocal" available={voice}>
+          <AssetRow {...savedRow('vocal')} icon={Mic} title="Vocal" available={voice}>
             {voice && <audio src={voice} controls preload="none" aria-label="Play current vocal" />}
             <div className="project-studio-actions">
               <span>{project.songSession?.voiceSource === 'personal' ? ((sample || sampleId) ? sampleName || 'My Voice sample selected' : 'My Voice used for this vocal') : voice ? 'Saved vocal' : 'Choose a voice to add vocals'}</span>
-              <button type="button" onClick={onOpenVoice}>{voice ? 'Change voice' : 'Choose voice'}</button>
+              {voice && lyrics && onRevise
+                ? <button type="button" onClick={() => onRevise('voice')}>Try a new vocal take</button>
+                : <button type="button" onClick={onOpenVoice}>Choose voice</button>}
             </div>
             {(sample || sampleId) && <details>
               <summary>Preview saved sample</summary>
@@ -196,24 +220,33 @@ export default function ProjectStudioOverview({
               <ProjectTakeReview takes={takes} onRemoveTake={onRemoveTake} onUseTake={takeId => save(() => onUseTake(takeId))} />
             </details>}
           </AssetRow>
-          <AssetRow icon={Music} title="Accompaniment" available={beat}>
+          <AssetRow {...savedRow('beat')} icon={Music} title="Accompaniment" available={beat}>
             {beat ? <audio src={beat} controls preload="none" aria-label="Play accompaniment" /> : <p>Accompaniment will appear here after generation.</p>}
+            {voice && lyrics && onRevise && <div className="project-studio-actions"><button type="button" onClick={() => onRevise('beat')}>Try a different beat</button></div>}
           </AssetRow>
         </section>
         <section aria-labelledby="project-visuals-heading">
           <h2 id="project-visuals-heading">Visuals</h2>
-          <AssetRow icon={Image} title="Cover art" available={cover}>
+          <AssetRow {...savedRow('cover')} icon={Image} title="Cover art" available={cover}>
             {cover ? <img src={cover} alt="Project cover art" loading="lazy" /> : <p>Cover art will appear here when added.</p>}
           </AssetRow>
-          <AssetRow icon={Film} title="Music video" available={video}>
-            {video ? <video src={video} controls playsInline preload="none" aria-label="Play music video" /> : <p>Add a music video from Creation tools.</p>}
+          <AssetRow {...savedRow('video')} icon={Film} title="Music video" available={video}>
+            {video && <video src={video} controls playsInline preload="none" aria-label="Play music video" />}
+            {!video && project.songSession?.videoSoundtrackUrl && <p>The previous video is in the asset library. Create a video to use the current master.</p>}
+            {video && <p>{media.mixedAudio && project.songSession?.videoSoundtrackUrl === media.mixedAudio
+              ? 'Soundtrack uses the current master.'
+              : 'This video’s soundtrack has not been confirmed against the current master.'}</p>}
+            {master && onRevise && <div className="project-studio-actions"><button type="button" onClick={() => onRevise('video')}>
+              {video ? 'Create video for current master' : 'Create music video'}
+            </button></div>}
           </AssetRow>
         </section>
         <section aria-labelledby="project-lyrics-heading">
           <h2 id="project-lyrics-heading">Lyrics & notes</h2>
-          <AssetRow icon={FileText} title="Song brief and lyrics" available={lyrics || project.songIdea}>
+          <AssetRow {...savedRow('lyrics')} icon={FileText} title="Song brief and lyrics" available={lyrics || project.songIdea}>
             {project.songIdea && <p>{project.songIdea}</p>}
             {lyrics && <div className="project-studio-lyrics">{lyrics}</div>}
+            {voice && lyrics && onRevise && <div className="project-studio-actions"><button type="button" onClick={() => onRevise('lyrics')}>Rewrite lyrics</button></div>}
             {!lyrics && !project.songIdea && <p>Your brief and lyrics will appear here.</p>}
           </AssetRow>
         </section>

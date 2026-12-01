@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import ProducerCanvas from '../../src/components/studio/ProducerCanvas.jsx';
+import { initialProducerSession } from '../../src/utils/producerSession.mjs';
 import ProjectStudioOverview from '../../src/components/studio/ProjectStudioOverview.jsx';
 import { projectTakes, projectWithSelectedTake } from '../../src/utils/projectTakes.mjs';
 import { projectWithAlternateVocal } from '../../src/utils/vocalGeneration.mjs';
@@ -24,6 +26,8 @@ const headers = async () => ({});
 function Fixture() {
   const [project, setProject] = useState(() => JSON.parse(localStorage.getItem('project-studio-fixture')) || initial);
   const [message, setMessage] = useState('');
+  const [session, setSession] = useState(null);
+  const [playing, setPlaying] = useState(false);
   function persist(updated) {
     localStorage.setItem('project-studio-fixture', JSON.stringify(updated));
     setProject(updated);
@@ -31,6 +35,8 @@ function Fixture() {
   }
   return <>
     <ProjectStudioOverview project={project} takes={projectTakes(project)} status="Ready to listen"
+      onMix={() => setSession(initialProducerSession(project))}
+      onRevise={kind => setMessage('Before spending, show revision: ' + kind)}
       onUseTake={id => persist(projectWithSelectedTake(project, id))}
       onSave={async updated => {
         const isUpload = updated.assets.some(asset => asset.id === 'uploaded');
@@ -46,6 +52,8 @@ function Fixture() {
       }}
       formatAudioSrc={format} formatImageSrc={format} formatVideoSrc={format} getHeaders={headers}
       toast={{ success: setMessage, error: setMessage }} />
+    {session && <ProducerCanvas project={project} projects={[]} session={session} playing={playing}
+      onSessionChange={setSession} onPlayingChange={setPlaying} onClose={() => setSession(null)} />}
     <p role="status">{message}</p>
   </>;
 }

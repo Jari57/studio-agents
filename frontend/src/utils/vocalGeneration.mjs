@@ -192,7 +192,7 @@ export function projectWithVocalTake(project, asset) {
   const oldMedia = project.mediaUrls || {};
   const settings = vocal.settings || {};
   const existingLyrics = project.outputs?.lyrics || (project.assets || []).find(item => item.type === 'lyrics')?.content;
-  const lyrics = settings.isPersonalVoice && existingLyrics ? existingLyrics : vocal.content;
+  const lyrics = settings.isPersonalVoice && existingLyrics && !settings.replacesLyrics ? existingLyrics : vocal.content;
   const oldVocal = oldMedia.vocals || oldMedia.lyricsVocal;
   const mediaUrls = { ...oldMedia, vocals: vocal.audioUrl, lyricsVocal: vocal.audioUrl,
     mixedAudio: vocal.mixedAudioUrl || null,

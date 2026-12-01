@@ -42,6 +42,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
   voiceSource, onVoiceSourceChange, voiceStyle, onVoiceStyleChange, personalReferenceId, onPersonalReferenceChange, onLibraryChange,
   genres = [], projectGenre, generatedVocalSrc, alternateSong, voiceAction, onContinueToSong, onOpenAdvancedVocals,
   generationBusy = false, onVoiceEditingChange }) {
+  const [revisionDirection, setRevisionDirection] = useState('');
   const [library, setLibrary] = useState([]);
   const [nextCursor, setNextCursor] = useState(null);
   const [libraryStatus, setLibraryStatus] = useState('loading');
@@ -336,7 +337,7 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
     <header className="song-voice-header">
       <div className="song-voice-title">
         <span aria-hidden="true" className="song-voice-icon"><Mic size={20} /></span>
-        <h2 id="song-voice-heading" tabIndex={-1}>Vocals</h2>
+        <h2 id="song-voice-heading" tabIndex={-1}>Song voice</h2>
       </div>
       {onOpenAdvancedVocals && <button type="button" className="btn-pill glass" disabled={locked} onClick={onOpenAdvancedVocals}>Advanced vocal settings</button>}
     </header>
@@ -492,16 +493,37 @@ export default function SongReferencesPanel({ backendUrl, getHeaders, currentUid
         <strong>Generated vocal take</strong>
         <VocalTakePlayer key={generatedVocalSrc} src={generatedVocalSrc} label="Play generated vocal" onPlay={audioPlayed} />
       </section>}
-      {alternateSong && (voiceSource === 'studio' || readyToCreate || alternateSong.unsavedTake) && <details className="voice-alternate" open={alternateSong.unsavedTake ? true : undefined}>
-        <summary>Try a different vocal</summary>
-        <p>Use the voice selected above with the same lyrics. The new take comes with matching accompaniment, and your current song stays active.</p>
+      {alternateSong && (voiceSource === 'studio' || readyToCreate || alternateSong.unsavedTake) && <details className="voice-alternate" open={alternateSong.unsavedTake || alternateSong.kind ? true : undefined}>
+        <summary>{alternateSong.kind === 'lyrics' ? 'Rewrite lyrics' : alternateSong.kind === 'beat' ? 'Try a different beat' : 'Try a different vocal'}</summary>
+        <p>{alternateSong.kind === 'lyrics'
+          ? 'Studio writes new lyrics and renders a new matched take. Your current lyrics and song stay active.'
+          : alternateSong.kind === 'beat'
+            ? 'Studio keeps the lyrics and renders a new vocal and beat together. Your current song stays active.'
+            : 'Studio keeps the lyrics and renders a new vocal and matching accompaniment. Your current song stays active.'}</p>
+        {alternateSong.latestPreview && !alternateSong.unsavedTake && <div className="song-reference-audition">
+          <strong>Compare the saved alternate</strong>
+          <p>Your current take is still selected. Choose a different take from Project Studio.</p>
+          {alternateSong.currentMaster && <audio controls src={alternateSong.currentMaster} preload="none" onPlay={audioPlayed} aria-label="Preview current master" />}
+          <audio controls src={alternateSong.latestPreview} preload="metadata" onPlay={audioPlayed} aria-label="Preview saved alternate" />
+        </div>}
         {alternateSong.unsavedTake ? <>
           <p>The alternate is ready to hear. Retry saving to add it to this project.</p>
           <audio controls src={alternateSong.unsavedTake.mixedAudioUrl} preload="metadata" onPlay={audioPlayed} aria-label="Preview unsaved alternate" />
           <button type="button" className="voice-primary" disabled={locked || alternateSong.busy} onClick={alternateSong.retrySave}>Retry saving alternate</button>
         </> : <>
           {!alternateSong.canGenerate && <p>Choose a studio performer or a saved short voice sample for a full alternate song.</p>}
-          <button type="button" className="voice-primary" disabled={locked || alternateSong.busy || !alternateSong.canGenerate} onClick={alternateSong.create}>Generate alternate vocals</button>
+          <label>{alternateSong.kind === 'lyrics' ? 'What should the lyrics change?' : 'What should this take sound like?'}
+            <textarea value={revisionDirection} maxLength={240} disabled={locked || alternateSong.busy}
+              onChange={event => setRevisionDirection(event.target.value)}
+              placeholder={alternateSong.kind === 'beat' ? 'Sparse kick, warmer bass, more space under the hook'
+                : alternateSong.kind === 'lyrics' ? 'Keep the premise, make the hook more direct'
+                  : 'More syncopated, a warmer tone, or a stronger sung hook'} />
+          </label>
+          <button type="button" className="voice-primary" disabled={locked || alternateSong.busy || !alternateSong.canGenerate}
+            onClick={() => alternateSong.create(revisionDirection.trim())}>
+            {alternateSong.busy ? 'Creating alternate…' : alternateSong.kind === 'lyrics'
+              ? 'Rewrite and audition · 3 credits' : 'Generate alternate take · 2 credits'}
+          </button>
         </>}
       </details>}
       <details>

@@ -30,6 +30,7 @@ export function songSessionState(state = {}) {
     })) : null,
     expandedSections: Object.fromEntries(['lyrics', 'audio', 'visual', 'video', 'vocalEngine', 'productionHub', 'config', 'outputPresets', 'arrangement', 'agentSelection'].map(key => [key, state.expandedSections?.[key] === true])),
     renderedMixSignature: text(state.renderedMixSignature),
+    videoSoundtrackUrl: text(state.videoSoundtrackUrl) || null,
     performance: state.performance && typeof state.performance === 'object' ? {
       id: text(state.performance.id), vocalUrl: text(state.performance.vocalUrl),
       instrumentalUrl: text(state.performance.instrumentalUrl), masterUrl: text(state.performance.masterUrl),

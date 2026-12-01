@@ -21,7 +21,8 @@ test('reopened projects lead with playback, group visuals and export the selecte
     exportRequests.push(body);
     const archive = zipSync({ [body.projectName + ' - Master Mix.wav']: testTone() });
     await route.fulfill({ contentType: 'application/zip', body: Buffer.from(archive),
-      headers: { 'X-Studio-Stem-Alignment': body.beatUrl ? 'already-aligned' : 'not-checked' } });
+      headers: { 'Access-Control-Expose-Headers': 'X-Studio-Stem-Alignment',
+        'X-Studio-Stem-Alignment': body.beatUrl ? 'already-aligned' : 'not-checked' } });
   });
   await page.route('**/project-media/**', route => {
     const mime = route.request().url().endsWith('.wav') ? 'audio/wav'
@@ -52,6 +53,15 @@ test('reopened projects lead with playback, group visuals and export the selecte
   await page.reload();
   await mount();
   await expect(master).toHaveAttribute('src', /alternate-master\.wav$/);
+  await expect(visuals.getByRole('img', { name: 'Project cover art' })).toBeVisible();
+  await page.getByRole('button', { name: 'Try a new vocal take' }).click();
+  await expect(page.getByText('Before spending, show revision: voice')).toBeVisible();
+  await page.getByRole('button', { name: 'Mix', exact: true }).click();
+  const balance = page.getByRole('region', { name: 'Live balance preview' });
+  await balance.getByRole('button', { name: 'Play 15-second preview' }).click();
+  await expect(balance.getByRole('button', { name: 'Stop preview' })).toBeVisible();
+  await balance.getByRole('button', { name: 'Stop preview' }).click();
+  await page.getByRole('button', { name: 'Back to project', exact: true }).click();
   await page.getByText('Export', { exact: true }).click();
   const masterDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Master WAV' }).click();
@@ -59,6 +69,7 @@ test('reopened projects lead with playback, group visuals and export the selecte
   const stemsDownload = page.waitForEvent('download');
   await page.getByRole('button', { name: 'DAW stems (WAV)' }).click();
   expect((await stemsDownload).suggestedFilename()).toMatch(/Stems Pack\.zip$/);
+  await expect(page.getByText('DAW stems are aligned to this master. Import them at the same start point.')).toBeVisible();
   expect(exportRequests[0].masterUrl).toMatch(/alternate-master\.wav$/);
   expect(exportRequests[1]).toMatchObject({ masterUrl: expect.stringMatching(/alternate-master\.wav$/),
     beatUrl: expect.stringMatching(/alternate-beat\.wav$/), vocalsUrl: expect.stringMatching(/alternate-vocal\.wav$/) });

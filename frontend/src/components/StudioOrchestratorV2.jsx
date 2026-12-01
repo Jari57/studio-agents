@@ -2281,6 +2281,7 @@ export default function StudioOrchestratorV2({
   const newProductionProjectIdRef = useRef(null);
   const generatedVocalAssetRef = useRef(null);
   const [unsavedAlternateVocal, setUnsavedAlternateVocal] = useState(null);
+  const [latestRevisionPreview, setLatestRevisionPreview] = useState(null);
   const activeVocalProjectRef = useRef(null);
   activeVocalProjectRef.current = existingProject?.id || null;
   
@@ -2327,10 +2328,10 @@ export default function StudioOrchestratorV2({
   const [projectName, setProjectName] = useState('');
   const [showCreateProject, setShowCreateProject] = useState(false);
   const [isListening, setIsListening] = useState(false);
-  const [voiceStyle, setVoiceStyle] = useState(vocalEntry ? 'cloned' : 'rapper');
+  const [voiceStyle, setVoiceStyle] = useState(vocalEntry?.personal ? 'cloned' : 'rapper');
   // Start with an available singing path. Personal voice remains opt-in and
   // consent-gated after the artist creates or selects their private clone.
-  const [voiceSource, setVoiceSource] = useState(vocalEntry ? 'personal' : 'studio');
+  const [voiceSource, setVoiceSource] = useState(vocalEntry?.personal ? 'personal' : 'studio');
   const [editingVoiceSample, setEditingVoiceSample] = useState(false);
   const [vocalQuality, setVocalQuality] = useState('premium'); // 'standard' or 'premium'
   const [outputFormat, setOutputFormat] = useState('music'); // music, social, podcast, tv (Righteous Quality)
@@ -2375,7 +2376,7 @@ export default function StudioOrchestratorV2({
   // take's asset identity. Saving is not a request to produce another version.
   function confirmProjectSave(save, project, agentSelection = selectedAgents) {
     const configured = withProductionConfig(project, { selectedAgents: agentSelection, quickMode, quickOutcome, quickGenre });
-    const snapshot = { ...JSON.parse(currentSongSignatureRef.current || '{}'), session: currentSongSessionRef.current,
+    const snapshot = { ...JSON.parse(currentSongSignatureRef.current || '{}'), session: { ...currentSongSessionRef.current, videoSoundtrackUrl: videoSoundtrackRef.current },
       outputs: { ...outputsRef.current }, mediaUrls: { ...(configured.mediaUrls || mediaUrlsRef.current) } };
     const savedSignature = songStateSignature(snapshot);
     return confirmCloudProjectSave(save, {
@@ -2425,6 +2426,7 @@ export default function StudioOrchestratorV2({
   const [activePerformance, setActivePerformance] = useState(null);
   const [renderedMixSignature, setRenderedMixSignature] = useState('');
   const currentSongSessionRef = useRef(null);
+  const videoSoundtrackRef = useRef(null);
   const currentSongSignatureRef = useRef('');
   const savedSongSignatureRef = useRef(null);
   const restoringSongRef = useRef(false);
@@ -2761,9 +2763,9 @@ export default function StudioOrchestratorV2({
     setReferenceSongUrl(restoredSession.referenceSongUrl);
     setPersonalReferenceId(restoredSession.personalReferenceId);
     setPersonalLyricsExcerpt(restoredSession.personalLyricsExcerpt);
-    setVoiceSource(vocalEntry ? 'personal' : restoredSession.voiceSource);
+    setVoiceSource(vocalEntry?.personal ? 'personal' : restoredSession.voiceSource);
     setVoiceSampleUrl(restoredSession.voiceSampleUrl);
-    setVoiceStyle(vocalEntry ? 'cloned' : restoredSession.voiceStyle);
+    setVoiceStyle(vocalEntry?.personal ? 'cloned' : restoredSession.voiceStyle);
     setGenre(restoredSession.genre);
     setRapStyle(restoredSession.rapStyle);
     setMixPreset(restoredSession.mixPreset);
@@ -2771,6 +2773,7 @@ export default function StudioOrchestratorV2({
     setMixBeatVolume(restoredSession.mixBeatVolume);
     setOutputFormat(vocalEntry ? 'music' : restoredSession.outputFormat);
     setActivePerformance(restoredSession.performance);
+    videoSoundtrackRef.current = restoredSession.videoSoundtrackUrl;
     setRenderedMixSignature(restoredSession.renderedMixSignature);
     setSongStructure(restoredSession.songStructure);
     setArrangementSections(restoredSession.arrangementSections);
@@ -2798,7 +2801,7 @@ export default function StudioOrchestratorV2({
     // Restore voice/generation settings from vocal asset metadata
     for (const asset of [...(existingProject.assets || [])].reverse()) {
       if (!existingProject.songSession && (asset.type === 'vocal' || asset.type === 'mix') && asset.settings) {
-        if (asset.settings.voiceStyle && !vocalEntry) setVoiceStyle(asset.settings.voiceStyle);
+        if (asset.settings.voiceStyle && !vocalEntry?.personal) setVoiceStyle(asset.settings.voiceStyle);
         if (asset.settings.elevenLabsVoiceId) {
           setElevenLabsVoiceId(asset.settings.elevenLabsVoiceId);
           if (asset.settings.voiceStyle === 'cloned') {
@@ -3227,6 +3230,7 @@ export default function StudioOrchestratorV2({
           outputs: outputsRef.current,
           mediaUrls: mediaUrlsRef.current,
           videoJobId: productionVideoJobRef.current,
+          videoSoundtrackUrl: videoSoundtrackRef.current,
           performanceId: currentSongSessionRef.current?.renderedMixSignature === 'provider-original'
             ? currentSongSessionRef.current.performance?.id : null
         }
@@ -3322,6 +3326,7 @@ export default function StudioOrchestratorV2({
       outputsRef.current = { ...(job.snapshot?.outputs || {}) };
       mediaUrlsRef.current = { ...(job.snapshot?.mediaUrls || {}) };
       const performance = recoverSongPerformance(mediaUrlsRef.current, job.snapshot?.performanceId);
+      videoSoundtrackRef.current = job.snapshot?.videoSoundtrackUrl || null;
       setMusicVideoUrl(mediaUrlsRef.current.video || null);
       setFinalMixPreview(null);
       setActivePerformance(performance);
@@ -4117,6 +4122,14 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         devLog('[Pipeline] Vocals already mixed with beat during generation — skipping separate mix step');
       }
 
+      // Make the song available in the project before waiting on a long visual render.
+      if (requestedScope.finalMix && currentSelectedAgents.video && mediaUrlsRef.current.mixedAudio
+        && hasVocals && mediaDurabilityRef.current.vocals !== false) {
+        if (await handleCreateProjectRef.current?.({ automatic: true, agentSelection: currentSelectedAgents })) {
+          await checkpointCurrentProduction({ status: 'running', currentStep: 'video' });
+        }
+      }
+
       // Wait for image to finish
       if (pipelinePromises.image) {
         await pipelinePromises.image;
@@ -4637,11 +4650,52 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     const saved = await handleCreateProjectRef.current?.({ automatic: true, alternateTake: take });
     if (mountedRef.current && auth.currentUser?.uid === storageOwner && activeVocalProjectRef.current === projectId) {
       setUnsavedAlternateVocal(saved ? null : take);
+      if (saved) setLatestRevisionPreview({ projectId, url: take.mixedAudioUrl });
     }
     return saved === true;
   }
 
-  const handleGenerateVocals = async (directInput = null, { useCheckpointKey = false, alternate = false, performancePlan = null } = {}) => {
+  async function reviseSongTake(direction = '') {
+    const kind = vocalEntry?.revisionKind || 'voice';
+    if (kind !== 'lyrics') return handleGenerateVocals(null, { alternate: true, revisionDirection: direction });
+    if (vocalCreationInFlightRef.current || isGenerating || savingProjectRef.current) return false;
+    const previousLyrics = outputsRef.current.lyrics || outputs.lyrics;
+    const projectAtStart = activeVocalProjectRef.current;
+    const plan = songPerformancePlan(crypto.randomUUID(), { previousId: lastSongPlanRef.current });
+    vocalCreationInFlightRef.current = true;
+    setGeneratingMedia(prev => ({ ...prev, vocals: true }));
+    let lyrics;
+    try {
+      const headers = await getHeaders();
+      if (!headers.Authorization) throw new Error('Sign in again before rewriting lyrics.');
+      const response = await fetch(BACKEND_URL + '/api/generate', {
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json', 'Idempotency-Key': 'rewrite-' + crypto.randomUUID() },
+        body: JSON.stringify({
+          prompt: songIdea, model: 'gemini-2.5-flash', language,
+          systemInstruction: lyricWritingInstruction({
+            genre: style, language, bpm: projectBpm, previousLyrics,
+            performance: [direction, plan.lyrics].filter(Boolean).join('. '),
+            arrangement: songLyricStructure(duration, songStructure),
+          }),
+        }),
+        signal: createTimeoutSignal(90000),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || data.error || 'Lyrics could not be rewritten.');
+      if (!mountedRef.current || activeVocalProjectRef.current !== projectAtStart || auth.currentUser?.uid !== storageOwner) return false;
+      lyrics = readGeneratedLyrics(data.output);
+      if (!lyrics || songsRepeatLyrics(lyrics, previousLyrics)) throw new Error('The rewrite did not return distinct lyrics. Your current song is still active.');
+    } catch (error) {
+      toast.error(error.message || 'The lyrics could not be rewritten.');
+      return false;
+    } finally {
+      vocalCreationInFlightRef.current = false;
+      setGeneratingMedia(prev => ({ ...prev, vocals: false }));
+    }
+    return handleGenerateVocals(lyrics, { alternate: true, performancePlan: plan, revisionDirection: direction });
+  }
+
+  const handleGenerateVocals = async (directInput = null, { useCheckpointKey = false, alternate = false, performancePlan = null, revisionDirection = '' } = {}) => {
     if (vocalCreationInFlightRef.current) return false;
     if (alternate && (isGenerating || savingProjectRef.current || unsavedAlternateVocal)) return false;
     const requestedProjectId = activeVocalProjectRef.current;
@@ -4673,7 +4727,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         duration: (shortVoiceSong ? duration : actualBeatDurationRef.current || duration) || 120, bpm: projectBpm,
         quality: vocalQuality, outputFormat,
         musicalDirection: songIdea || outputsRef.current.audio || outputs.audio,
-        performanceDirection: takePlan?.music,
+        performanceDirection: [revisionDirection, takePlan?.music].filter(Boolean).join('. '),
         mood, songStructure, personalLyricsExcerpt: vocalLyricsExcerpt, personalReferenceId, shortVoiceSong,
         speakerUrl: voiceSampleUrl, elevenLabsVoiceId: clonedVoiceId || elevenLabsVoiceId,
         referenceSongUrl: selection.voiceSource === 'studio' ? referenceSongUrl || null : null,
@@ -4698,6 +4752,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         const take = vocalTakeAsset(data, {
           id: `vocal-${data.performanceId || crypto.randomUUID()}`, title: 'Alternate vocal take', content: request.prompt,
           settings: { ...request, voiceSource: selection.voiceSource, voiceStyle: selection.voiceStyle, shortVoiceSong, performancePlanId: takePlan?.id,
+            replacesLyrics: vocalEntry?.revisionKind === 'lyrics',
             voiceSampleUrl, voiceSampleName: singingLibrary.references.find(reference => reference.id === personalReferenceId)?.name || null },
         });
         toast.dismiss('gen-vocals');
@@ -5768,6 +5823,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
               }
               devLog(`[Orchestrator] Video job poll ${i + 1}:`, statusData.status, statusData.progress);
               if (statusData.status === 'completed' && statusData.videoUrl) {
+                videoSoundtrackRef.current = finalAudioSource;
                 setMusicVideoUrl(statusData.videoUrl);
                 setMediaUrls(prev => ({ ...prev, video: statusData.videoUrl }));
                 mediaUrlsRef.current = { ...mediaUrlsRef.current, video: statusData.videoUrl }; // Sync ref for pipeline reads
@@ -5819,6 +5875,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
         if (data.videoUrl) {
           // Inline result (30s videos return immediately)
+          videoSoundtrackRef.current = finalAudioSource;
           setMusicVideoUrl(data.videoUrl);
           setMediaUrls(prev => ({ ...prev, video: data.videoUrl }));
           mediaUrlsRef.current = { ...mediaUrlsRef.current, video: data.videoUrl }; // Sync ref for pipeline reads
@@ -6871,7 +6928,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     document.getElementById('orchestrator-results-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const currentSongSession = songSessionState({ voiceSource, voiceStyle, genre, rapStyle, voiceSampleUrl,
+  const currentSongSession = songSessionState({ videoSoundtrackUrl: videoSoundtrackRef.current, voiceSource, voiceStyle, genre, rapStyle, voiceSampleUrl,
     personalReferenceId, personalLyricsExcerpt, referenceSongUrl, references: songReferences, mixPreset, mixVocalVolume, mixBeatVolume,
     outputFormat, selectedOutputPreset, songStructure, arrangementSections, expandedSections, renderedMixSignature, performance: activePerformance });
   currentSongSessionRef.current = currentSongSession;
@@ -6881,6 +6938,11 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
   useEffect(() => {
     if (!restoringSongRef.current && savedSongSignatureRef.current && savedSongSignatureRef.current !== songSignature && isSaved) setIsSaved(false);
   }, [songSignature, isSaved]);
+
+  useEffect(() => {
+    if (!isOpen || !vocalEntry?.revisionKind) return;
+    (document.getElementById(vocalEntry.revisionKind === 'video' ? 'studio-video-revision' : 'song-voice-heading'))?.scrollIntoView({ block: 'start' });
+  }, [isOpen, vocalEntry?.revisionKind]);
 
   if (!isOpen) return null;
 
@@ -7068,14 +7130,27 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             voiceAction={quickMode ? undefined : voiceAction}
             generatedVocalSrc={quickMode ? vocalPlaybackSrc : null}
             personalReferenceId={personalReferenceId} onPersonalReferenceChange={reference => { setPersonalReferenceId(reference?.id || null); setVoiceSampleUrl(reference?.url || null); }}
-            alternateSong={songVocalUrl && outputs.lyrics ? {
+            alternateSong={songVocalUrl && outputs.lyrics && vocalEntry?.revisionKind !== 'video' ? {
+              kind: vocalEntry?.revisionKind,
               busy: isGenerating || generatingMedia.vocals || isSavingProject,
               canGenerate: voiceSource !== 'personal' || (shortVoiceSong && personalVoiceStatus.available),
               unsavedTake: unsavedAlternateVocal,
-              create: () => handleGenerateVocals(null, { alternate: true }),
+              latestPreview: latestRevisionPreview?.projectId === activeVocalProjectRef.current ? latestRevisionPreview.url : null, currentMaster: mediaUrls.mixedAudio,
+              create: reviseSongTake,
               retrySave: () => saveAlternateVocal(unsavedAlternateVocal),
             } : null}
             onLibraryChange={setSingingLibrary} />}
+
+        {vocalEntry?.revisionKind === 'video' && <section className="studio-arrangement-card" aria-labelledby="studio-video-revision">
+          <h2 id="studio-video-revision">Create a video for the current master</h2>
+          <p>Studio uses the saved song as the soundtrack. The audio and cover stay saved. Synced video costs 20 Studio credits.</p>
+          <button type="button" className="btn-pill primary" disabled={generatingMedia.video || !mediaUrls.mixedAudio}
+            onClick={async () => {
+              const result = await handleGenerateVideo(null, { packageAudio: mediaUrlsRef.current.mixedAudio });
+              if (result?.ok) await handleCreateProjectRef.current?.({ automatic: true });
+              else if (result?.error) toast.error(result.error, { id: 'gen-video' });
+            }}>{generatingMedia.video ? 'Creating video…' : 'Create synced video'}</button>
+        </section>}
 
         <section className="studio-arrangement-card" aria-labelledby="studio-arrangement-heading">
           <header>

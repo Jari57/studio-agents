@@ -2266,8 +2266,8 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
     setShowOrchestrator(true);
   };
 
-  const openPersonalVocalWorkflow = (brief) => {
-    setVocalEntry({ brief, projectId: selectedProject?.id ?? null });
+  const openPersonalVocalWorkflow = (brief, revisionKind = null) => {
+    setVocalEntry({ brief, projectId: selectedProject?.id ?? null, revisionKind, personal: !revisionKind });
     setShowOrchestrator(true);
   };
   // If startOrchestrator prop is true, open the AI orchestrator directly
@@ -6412,6 +6412,7 @@ ABSOLUTE RULES (violating any = failure):
               }
             }}
             onOpenVoice={() => openPersonalVocalWorkflow(selectedProject.songIdea || selectedProject.name)}
+            onRevise={kind => openPersonalVocalWorkflow(selectedProject.songIdea || selectedProject.name, kind)}
             onUploadProjectAsset={async file => {
               const uid = user?.uid;
               if (!uid || auth.currentUser?.uid !== uid) throw new Error('Sign in again before uploading.');

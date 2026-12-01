@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 
 import './ProducerCanvas.css';
+import useBalancePreview from './useBalancePreview';
 import ProducerControl from './ProducerControl';
 import { producerRenderSignature, producerAudioLibrary, inferProducerRole, producerSessionIssues, producerSavedMixes, defaultProducerMix, isMasterAsset } from '../../utils/producerSession.mjs';
 import { songAudioIssue } from '../../utils/deliveryReadiness.mjs';
@@ -149,6 +150,7 @@ export default function ProducerCanvas({
   const [playbackError, setPlaybackError] = useState('');
 
   const tracks = Array.isArray(session?.tracks) ? session.tracks : EMPTY_TRACKS;
+  const balance = useBalancePreview(tracks);
   const audibleTracks = useMemo(() => {
     const solos = tracks.filter((track) => track.solo && !track.muted);
     return solos.length ? solos : tracks.filter((track) => !track.muted);
@@ -216,7 +218,7 @@ export default function ProducerCanvas({
         </div>
 
         <div className="producer-transport">
-          <button className="producer-play" onClick={() => onPlayingChange(!playing)} disabled={!selectedMix || rendering} aria-label={playing ? 'Pause saved mix' : 'Play saved mix'}>
+          <button className="producer-play" onClick={() => { balance.stop(); onPlayingChange(!playing); }} disabled={!selectedMix || rendering} aria-label={playing ? 'Pause saved mix' : 'Play saved mix'}>
             {playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}
           </button>
           <div><strong>{session?.bpm || 120}</strong><span>BPM</span></div>
@@ -265,13 +267,23 @@ export default function ProducerCanvas({
               </select></label>
               <audio key={selectedMix.audioUrl} ref={reviewAudio} src={selectedMix.audioUrl} preload="metadata" controls aria-label="Rendered mix playback"
                 onLoadedData={() => setPlaybackError('')}
-                onPlay={() => onPlayingChange(true)} onPause={finishPlayback} onEnded={finishPlayback}
+                onPlay={() => { balance.stop(); onPlayingChange(true); }} onPause={finishPlayback} onEnded={finishPlayback}
                 onError={() => { onPlayingChange(false); setPlaybackError('This saved mix could not load. Your source tracks are unchanged; retry or render another version.'); }} />
               <a href={selectedMix.audioUrl} target="_blank" rel="noreferrer"><Download size={14} /> Download this mix</a>
             </>}
             {playbackError && <p role="alert">{playbackError}</p>}
           </section>
 
+          {balance.available && <section className="producer-review" aria-label="Live balance preview">
+            <div className="producer-review-heading"><strong>Preview vocal and beat balance</strong>
+              <button type="button" className="btn-pill glass" disabled={rendering || uploading} onClick={() => {
+                if (balance.state !== 'idle') balance.stop();
+                else { onPlayingChange(false); void balance.play(); }
+              }}>{balance.state === 'loading' ? 'Cancel preview' : balance.state === 'playing' ? 'Stop preview' : 'Play 15-second preview'}</button>
+            </div>
+            <p>Volume, mute, and solo apply as you listen. Render a mix for the full session and its export.</p>
+            {balance.error && <p role="alert">{balance.error}</p>}
+          </section>}
           <div className="producer-track-stack">
             {sessionIssues.length > 0 && <div className="producer-session-errors" role="alert"><strong>Adjust your trim points before rendering</strong>{sessionIssues.map((issue, index) => <p key={index}>{issue}</p>)}</div>}
             {tracks.length ? tracks.map((track, index) => (

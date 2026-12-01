@@ -96,7 +96,7 @@ async function generateMusicalVocal({ lyrics, style, genre, language, rapStyle, 
     ? 'Use a clear rhythmic pocket with rests and drum accents. Give the hook a repeatable pitched or rhythmic motif. Keep consonants clear and avoid a spoken recital.'
     : 'Sing a defined melody with intentional breaths and a repeatable hook.';
   const artistBrief = briefFragment(musicalDirection, 440);
-  const take = briefFragment(performanceDirection, 210);
+  const take = briefFragment(performanceDirection, 310);
   const reference = briefFragment(referenceDirection, 130);
   const direction = [
     [briefFragment(genre, 45), 'Language: ' + (briefFragment(language, 30) || 'English'),

@@ -31,6 +31,7 @@ export default function CanvasView({
   onUseTake,
   onUploadProjectAsset,
   onOpenVoice,
+  onRevise,
   projects: _projects,
   setProjects,
   // Preview/detail state (from parent since used by effects outside canvas)
@@ -417,6 +418,7 @@ export default function CanvasView({
         onMix={() => setShowStudioSession(true)}
         onCreate={() => setShowOrchestrator(true)}
         onOpenVoice={onOpenVoice}
+        onRevise={onRevise}
         onRemoveTake={onRemoveTake}
         onUseTake={onUseTake}
         onUpload={onUploadProjectAsset}

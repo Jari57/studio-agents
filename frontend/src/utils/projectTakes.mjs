@@ -75,6 +75,7 @@ export function projectWithSelectedTake(project, id) {
     }) : project;
   const updated = projectWithVocalTake({ ...withHistory, mediaUrls: restored.media, outputs: restored.outputs }, {
     ...vocal, instrumentalUrl: take.accompaniment, mixedAudioUrl: take.master,
+    settings: { ...vocal.settings, replacesLyrics: Boolean(vocal.settings?.replacesLyrics || vocal.settings?.shortVoiceSong) },
     metadata: { ...vocal.metadata, alternate: false },
   });
   const session = updated.songSession;

@@ -65,5 +65,5 @@ test('the writing and vocal render share a take plan that survives resume', () =
   assert.equal(songsRepeatLyrics('Stay near', 'Let go'), false);
   assert.match(orchestrator, /performance: performancePlan\?\.lyrics/);
   assert.match(orchestrator, /useCheckpointKey: true, performancePlan/);
-  assert.match(orchestrator, /performanceDirection: takePlan\?\.music/);
+  assert.match(orchestrator, /performanceDirection: \[revisionDirection, takePlan\?\.music\]/);
 });
