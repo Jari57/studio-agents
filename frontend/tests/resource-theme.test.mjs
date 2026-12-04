@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { themeColors } from './fixtures/studioPalette.mjs';
 import { readFileSync } from 'node:fs';
 import { parse } from '@babel/parser';
 
@@ -40,9 +41,7 @@ test('approved resource palette has readable body, secondary and button text', (
   };
   const css = readFileSync(new URL('../src/studio-theme.css', import.meta.url), 'utf8');
   for (const theme of ['light', 'dark']) {
-    const block = css.match(new RegExp(`\\.${theme}-theme\\s*\\{([\\s\\S]*?)\\}`))?.[1];
-    assert.ok(block, `${theme} theme must exist`);
-    const colors = Object.fromEntries([...block.matchAll(/--studio-([\w-]+):\s*#([0-9a-f]{6});/gi)].map(match => [match[1], match[2]]));
+    const colors = themeColors(css, theme);
     for (const [foreground, background] of [
       ['ink', 'bg'], ['muted', 'surface'], ['muted', 'surface-alt'],
       ['on-accent', 'accent'], ['on-accent', 'sage'], ['accent', 'accent-soft'],

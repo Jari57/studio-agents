@@ -1,4 +1,16 @@
-/* One editorial identity across the public site, workspace and dialogs. */
+/* Shared charcoal for night mode and media surfaces in either theme. */
+:root {
+  --studio-charcoal: #242425;
+  --studio-charcoal-panel: #2e2d2d;
+  --studio-charcoal-raised: #3a3837;
+  --studio-charcoal-line: #65615d;
+  --studio-charcoal-control: #928982;
+  --studio-chalk: #f4efe6;
+  --studio-chalk-muted: #c6c0b7;
+  --studio-sand: #d7bca1;
+}
+
+/* One palette across the public site, workspace and dialogs. */
 :root,
 .light-theme {
   color-scheme: light;
@@ -8,6 +20,7 @@
   --studio-ink: #202724;
   --studio-muted: #5d655e;
   --studio-border: #d8d5c9;
+  --studio-field-border: var(--studio-border);
   --studio-accent: #a34229;
   --studio-accent-soft: #f0ded2;
   --studio-sage: #566954;
@@ -16,30 +29,31 @@
   --studio-danger: #ad372f;
   --studio-inverse: #fffaf0;
   --studio-on-accent: #fffaf0;
-  --studio-stage: #202724;
-  --studio-overlay: rgba(24, 30, 26, .64);
+  --studio-stage: var(--studio-charcoal);
+  --studio-overlay: rgba(28, 27, 27, .64);
   --studio-shadow: 0 8px 28px rgba(32, 39, 36, .08);
   --studio-ink-rgb: 32, 39, 36;
 }
 
-/* Night mode is the same brand in charcoal, not the old neon-purple skin. */
+/* Matte charcoal with chalk text and warm accents. */
 .dark-theme {
   color-scheme: dark;
-  --studio-bg: #222823;
-  --studio-surface: #2c342e;
-  --studio-surface-alt: #39433b;
-  --studio-ink: #f2eee5;
-  --studio-muted: #b8c0b4;
-  --studio-border: #515d51;
+  --studio-bg: var(--studio-charcoal);
+  --studio-surface: var(--studio-charcoal-panel);
+  --studio-surface-alt: var(--studio-charcoal-raised);
+  --studio-ink: var(--studio-chalk);
+  --studio-muted: var(--studio-chalk-muted);
+  --studio-border: var(--studio-charcoal-line);
+  --studio-field-border: var(--studio-charcoal-control);
   --studio-accent: #ecad8e;
   --studio-accent-soft: #563d31;
-  --studio-sage: #b3c5a8;
+  --studio-sage: var(--studio-sand);
   --studio-blue: #a2c9cf;
   --studio-warning: #e6c17b;
   --studio-danger: #f4a79d;
-  --studio-on-accent: #202724;
+  --studio-on-accent: var(--studio-charcoal);
   --studio-shadow: 0 8px 28px rgba(0, 0, 0, .18);
-  --studio-ink-rgb: 242, 238, 229;
+  --studio-ink-rgb: 244, 239, 230;
 }
 
 :root, .light-theme, .dark-theme {
@@ -85,7 +99,7 @@
   --color-emerald-rgb: 86, 105, 84;
   --color-green-rgb: 86, 105, 84;
   --color-red-rgb: 173, 55, 47;
-  --gradient-premium: linear-gradient(135deg, #354138, #556651);
+  --gradient-premium: linear-gradient(135deg, var(--studio-charcoal), #484443);
   --gradient-vibrant: linear-gradient(135deg, #94412b, #af603c);
   --gradient-hero: linear-gradient(135deg, var(--studio-bg), var(--studio-surface-alt));
   --gradient-cyan-purple: linear-gradient(135deg, #3d6472, #566954);
@@ -138,9 +152,9 @@ input::placeholder, textarea::placeholder { color: var(--studio-muted); opacity:
 .studio-container .action-button.primary,
 .studio-container .btn-pill.primary,
 .studio-container .bottom-nav-item.create-btn {
-  background: #354138;
+  background: var(--studio-charcoal);
   color: var(--studio-inverse);
-  border-color: #354138;
+  border-color: var(--studio-border);
   box-shadow: 2px 2px 0 var(--studio-border);
 }
 .studio-container .action-button.secondary,
@@ -182,10 +196,10 @@ input::placeholder, textarea::placeholder { color: var(--studio-muted); opacity:
 .studio-container .cta-button-primary,
 .studio-container .cta-button-sm,
 .studio-container .agent-launch-btn {
-  background: #354138;
+  background: var(--studio-charcoal);
   color: var(--studio-inverse);
   box-shadow: 2px 2px 0 var(--studio-border);
-  border-color: #354138;
+  border-color: var(--studio-border);
 }
 .studio-container.dark-theme .agent-card-large h3,
 .studio-container.dark-theme .agent-card-large p { color: var(--studio-ink); }

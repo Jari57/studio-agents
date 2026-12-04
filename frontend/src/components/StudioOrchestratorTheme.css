@@ -28,15 +28,17 @@
 
 /* Charcoal is intentional only inside previews and the production timeline. */
 .studio-orchestrator-overlay .studio-media-stage {
-  --studio-bg: #202724;
-  --studio-surface: #202724;
-  --studio-surface-alt: #303c34;
-  --studio-ink: #f3efe5;
-  --studio-muted: #c1c9be;
-  --studio-border: #526052;
+  --studio-bg: var(--studio-charcoal);
+  --studio-surface: var(--studio-charcoal);
+  --studio-surface-alt: var(--studio-charcoal-raised);
+  --studio-ink: var(--studio-chalk);
+  --studio-muted: var(--studio-chalk-muted);
+  --studio-border: var(--studio-charcoal-line);
   --studio-accent: #ecad8e;
   --studio-accent-soft: #49382d;
-  --studio-sage: #bac7ac;
+  --studio-sage: var(--studio-sand);
+  --studio-on-accent: var(--studio-charcoal);
+  --studio-ink-rgb: 244, 239, 230;
   --studio-danger: #e0a99b;
   --studio-warning: #d7ba81;
   color-scheme: dark;

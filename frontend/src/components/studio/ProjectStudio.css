@@ -151,7 +151,7 @@
 .project-video-board label, .project-video-promo label { display: grid; gap: .35rem; min-width: 0; }
 .project-video-board input, .project-video-board select, .project-video-promo input, .project-video-promo textarea {
   inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; box-sizing: border-box; color: var(--studio-ink, #202724);
-  background: var(--studio-surface-2, var(--studio-surface, #fbf8f1)); border: 1px solid var(--studio-border, #d8d5c9);
+  background: var(--studio-surface-alt, #f3efe5); border: 1px solid var(--studio-field-border, #d8d5c9);
   border-radius: .55rem; padding: .5rem .65rem; font: inherit;
 }
 .project-video-board input[type="range"] { padding: .45rem 0; accent-color: var(--studio-sage, #566954); }

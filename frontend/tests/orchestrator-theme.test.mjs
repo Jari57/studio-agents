@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { themeColors } from './fixtures/studioPalette.mjs';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import React from 'react';
@@ -24,7 +25,7 @@ test('orchestrator uses the shared editorial palette, with explicitly scoped dar
   assert.doesNotMatch(orchestrator, /#(?:8b5cf6|a855f7|6366f1|06b6d4|ec4899)\b|rgba\(139,\s*92,\s*246/i);
   assert.doesNotMatch(orchestrator, /\)\)\$\{/, 'gradient templates must not append stops after a closed gradient');
   assert.ok((orchestrator.match(/className="studio-media-stage"/g) || []).length >= 4);
-  assert.match(css, /\.studio-orchestrator-overlay \.studio-media-stage\s*\{[\s\S]*?--studio-ink: #f3efe5;/);
+  assert.match(css, /\.studio-orchestrator-overlay \.studio-media-stage\s*\{[\s\S]*?--studio-ink: var\(--studio-chalk\);/);
   assert.match(css, /:focus-visible/);
   assert.match(css, /prefers-reduced-motion/);
   assert.match(css, /var\(--studio-on-accent,/);
@@ -64,10 +65,13 @@ function luminance(hex) {
   return channels[0] * .2126 + channels[1] * .7152 + channels[2] * .0722;
 }
 test('light, night and charcoal-stage text pairs meet normal text contrast', () => {
+  const theme = read('studio-theme.css');
+  const light = themeColors(theme, 'light');
+  const dark = themeColors(theme, 'dark');
   for (const [foreground, background] of [
-    ['#202724', '#fbf8f1'], ['#646c64', '#fbf8f1'], ['#566954', '#e4e8dc'],
-    ['#fffaf0', '#a34229'], ['#202724', '#ecad8e'],
-    ['#f2eee5', '#2c342e'], ['#b8c0b4', '#2c342e'], ['#f3efe5', '#202724'], ['#c1c9be', '#202724']
+    [light.ink, light.surface], [light.muted, light.surface], [light.sage, light['surface-alt']],
+    [light['on-accent'], light.accent], [dark['on-accent'], dark.accent],
+    [dark.ink, dark.surface], [dark.muted, dark.surface], [dark.chalk, dark.charcoal], [dark['chalk-muted'], dark.charcoal]
   ]) {
     const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
     assert.ok((values[0] + .05) / (values[1] + .05) >= 4.5, `${foreground} on ${background}`);

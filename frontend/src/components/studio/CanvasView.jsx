@@ -742,7 +742,7 @@ export default function CanvasView({
                       minHeight: isMobile ? '200px' : '340px',
                       maxHeight: isTextAsset ? (isMobile ? '55vh' : '60vh') : (isMobile ? '50vh' : '60vh'),
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      background: '#202724', position: 'relative', overflow: 'hidden'
+                      background: 'var(--studio-stage)', position: 'relative', overflow: 'hidden'
                     }}>
                       {/* Video */}
                       {currentAsset.videoUrl && (
@@ -770,7 +770,7 @@ export default function CanvasView({
                       {!currentAsset.videoUrl && !currentAsset.imageUrl && (
                         <div style={{
                           width: '100%', padding: isMobile ? '16px' : '32px', display: 'flex', flexDirection: 'column',
-                          background: 'linear-gradient(180deg, rgba(86, 105, 84, 0.05) 0%, rgba(163, 66, 41, 0.05) 100%)',
+                          background: 'var(--studio-stage)',
                           minHeight: '200px', maxHeight: isMobile ? '55vh' : '60vh', overflow: 'hidden'
                         }}>
                           {currentAsset.audioUrl && (
@@ -787,7 +787,7 @@ export default function CanvasView({
                                   <div style={{ fontWeight: '600', fontSize: '0.9rem', color: 'white', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                                     {currentAsset.title || 'Untitled Track'}
                                   </div>
-                                  <div style={{ fontSize: '0.7rem', color: '#c7cdc3', display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px' }}>
+                                  <div style={{ fontSize: '0.7rem', color: 'var(--studio-chalk-muted)', display: 'flex', alignItems: 'center', gap: '4px', marginTop: '2px' }}>
                                     {currentAsset.agent && <span>{currentAsset.agent}</span>}
                                     {currentAsset.bpm && <span> &bull; {currentAsset.bpm} BPM</span>}
                                   </div>
@@ -856,7 +856,7 @@ export default function CanvasView({
                             </div>
                           )}
                           {!currentAsset.audioUrl && !(currentAsset.content || currentAsset.snippet) && (
-                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#c7cdc3', fontStyle: 'italic' }}>
+                            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--studio-chalk-muted)', fontStyle: 'italic' }}>
                               No preview content available.
                             </div>
                           )}

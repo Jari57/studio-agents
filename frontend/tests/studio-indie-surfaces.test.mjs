@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { themeColors } from './fixtures/studioPalette.mjs';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 
@@ -21,9 +22,9 @@ test('project canvas, dashboard and project hub share the warm studio palette wi
 
 test('media stays dark with readable labels while surrounding canvas inputs use ink text', () => {
   const stage = canvas.slice(canvas.indexOf('className="studio-media-stage"'), canvas.indexOf('{/* Metadata Grid */}'));
-  assert.match(stage, /background: '#202724'/);
+  assert.match(stage, /background: 'var\(--studio-stage\)'/);
   assert.match(stage, /color: 'white'/);
-  assert.match(stage, /color: '#c7cdc3'/);
+  assert.match(stage, /color: 'var\(--studio-chalk-muted\)'/);
   assert.match(canvas, /padding: '12px', color: 'var\(--studio-ink\)', fontSize: '0.85rem', resize: 'vertical'/);
   assert.match(read('components/studio/ProjectStudioOverview.jsx'), /className="project-canvas-header"/);
 });
@@ -45,8 +46,7 @@ test('filled controls use theme-aware foregrounds with readable light and dark c
     return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
   };
   for (const mode of ['light', 'dark']) {
-    const block = theme.match(new RegExp(`\\.${mode}-theme\\s*\\{([^}]*)\\}`))[1];
-    const tokens = Object.fromEntries([...block.matchAll(/--studio-([a-z-]+):\s*(#[a-f\d]{6})/gi)].map(match => [match[1], match[2]]));
+    const tokens = themeColors(theme, mode);
     for (const fill of ['accent', 'sage', 'warning']) {
       const values = [luminance(tokens[fill]), luminance(tokens['on-accent'])].sort((a, b) => b - a);
       assert.ok((values[0] + 0.05) / (values[1] + 0.05) >= 4.5, `${mode} ${fill} control must retain readable text`);

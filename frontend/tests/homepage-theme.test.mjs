@@ -47,7 +47,7 @@ test('both themes preserve readable primary actions, role-tinted cards and the i
   assert.match(css, /--home-ink: var\(--studio-ink\)/);
   assert.match(css, /\.studio-home-primary\s*\{[^}]*color: var\(--studio-on-accent\)/);
   assert.match(css, /\.landing-container.studio-home.dark-theme\s*\{[^}]*--home-peach:[^}]*--home-blue:[^}]*--home-mint:/);
-  assert.match(css, /\.studio-home-existing\s*\{[^}]*--studio-ink: #f4f1e9; --studio-muted: #bac4bc;/);
+  assert.match(css, /\.studio-home-existing\s*\{[^}]*--studio-ink: #f4f1e9; --studio-muted: var\(--studio-chalk-muted\);/);
   assert.match(css, /\.studio-home-agent\s*\{[^}]*background: var\(--studio-surface\)/);
   assert.match(css, /\.studio-home-disclosure\s*\{[^}]*background: var\(--studio-surface\)/);
 });
