@@ -577,7 +577,7 @@ export default function CanvasView({
           {/* ═══ GRID VIEW ═══ */}
           {viewMode === 'grid' ? (
             <div style={{
-              flex: 1, overflowY: 'auto', padding: isMobile ? '12px' : '16px 24px',
+              flex: 1, overflowY: isMobile ? 'visible' : 'auto', padding: isMobile ? '12px' : '16px 24px',
               display: 'grid',
               gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(auto-fill, minmax(180px, 1fr))',
               gap: isMobile ? '10px' : '14px',
@@ -733,14 +733,15 @@ export default function CanvasView({
 
                   {/* Carousel main content area — swipeable */}
                   <div
-                    style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: 'auto', WebkitOverflowScrolling: 'touch' }}
+                    style={{ flex: 1, display: 'flex', flexDirection: 'column', overflowY: isMobile ? 'visible' : 'auto' }}
                     onTouchStart={handleCarouselTouchStart}
                     onTouchEnd={handleCarouselTouchEnd}
                   >
                     {/* Media Display: intentionally dark, unlike the surrounding work surface. */}
                     <div className="studio-media-stage" style={{
+                      height: isMobile && (currentAsset.videoUrl || currentAsset.imageUrl) ? 'min(75vw, 55svh)' : undefined,
                       minHeight: isMobile ? '200px' : '340px',
-                      maxHeight: isTextAsset ? (isMobile ? '55vh' : '60vh') : (isMobile ? '50vh' : '60vh'),
+                      maxHeight: isMobile ? (isTextAsset ? 'none' : '55svh') : '60vh',
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                       background: 'var(--studio-stage)', position: 'relative', overflow: 'hidden'
                     }}>
@@ -750,7 +751,7 @@ export default function CanvasView({
                           key={currentAsset.id || canvasCarouselIndex}
                           src={formatVideoSrc(currentAsset.videoUrl)}
                           controls playsInline
-                          style={{ width: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                          style={{ width: '100%', height: isMobile ? '100%' : undefined, maxHeight: '100%', objectFit: 'contain' }}
                           onError={(e) => { e.target.style.display = 'none'; }}
                         />
                       )}
@@ -760,7 +761,7 @@ export default function CanvasView({
                           key={currentAsset.id || canvasCarouselIndex}
                           src={formatImageSrc(currentAsset.imageUrl)}
                           alt={currentAsset.title || 'Asset'}
-                          style={{ width: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                          style={{ width: '100%', height: isMobile ? '100%' : undefined, maxHeight: '100%', objectFit: 'contain' }}
                           onError={(e) => {
                             e.target.src = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200"%3E%3Crect fill="%231a1a2e" width="200" height="200"/%3E%3Ctext x="50%25" y="50%25" text-anchor="middle" dy=".3em" fill="%23666" font-family="sans-serif"%3EImage unavailable%3C/text%3E%3C/svg%3E';
                           }}
@@ -771,7 +772,7 @@ export default function CanvasView({
                         <div style={{
                           width: '100%', padding: isMobile ? '16px' : '32px', display: 'flex', flexDirection: 'column',
                           background: 'var(--studio-stage)',
-                          minHeight: '200px', maxHeight: isMobile ? '55vh' : '60vh', overflow: 'hidden'
+                          minHeight: '200px', maxHeight: isMobile ? 'none' : '60vh', overflow: isMobile ? 'visible' : 'hidden'
                         }}>
                           {currentAsset.audioUrl && (
                             <div style={{

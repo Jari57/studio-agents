@@ -264,3 +264,93 @@ input::placeholder, textarea::placeholder { color: var(--studio-muted); opacity:
   border-bottom: 1px solid var(--studio-border);
 }
 .studio-connection-notice p { flex: 1 1 240px; margin: 0; }
+
+/* A single scroll area sits between the mobile command bar and navigation. */
+@media (max-width: 768px) {
+  html:has(.studio-shell), body:has(.studio-shell), .app-container:has(.studio-shell) {
+    min-block-size: 0;
+    overscroll-behavior-y: none;
+  }
+
+  .studio-shell {
+    --studio-mobile-viewport: 100vh;
+    --studio-visible-height: min(var(--studio-mobile-viewport), var(--studio-editing-height, var(--studio-mobile-viewport)));
+    --studio-bottom-gutter: 20px;
+    block-size: var(--studio-visible-height);
+    min-height: 0 !important;
+    padding-block-end: 0;
+    overflow: hidden;
+    overflow: clip;
+  }
+
+  @supports (height: 100svh) {
+    .studio-shell { --studio-mobile-viewport: 100svh; }
+  }
+
+  .studio-shell > .studio-main {
+    flex: 1 1 0%;
+    min-block-size: 0;
+    padding-block-end: 0;
+    overflow: hidden !important;
+    overflow: clip !important;
+  }
+
+  .studio-shell .studio-main > :is(.studio-command-bar, .studio-connection-notice) { flex: 0 0 auto; }
+  .studio-shell .studio-main > .studio-command-bar { position: relative; top: auto !important; }
+  .studio-shell .studio-main > .studio-workspace {
+    flex: 1 1 0%;
+    min-block-size: 0;
+    overflow-x: hidden;
+    overflow-y: auto !important;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 12px var(--studio-bottom-gutter);
+    padding-block-end: var(--studio-bottom-gutter);
+  }
+
+  .studio-shell > .bottom-nav {
+    position: static;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+  }
+
+  .studio-shell .project-canvas-view { min-height: 0; }
+  .studio-shell :is(.news-hub-v2, .activity-wall-view, .resources-view, .support-view, .profile-view,
+    .marketing-view, .project-hub-v3, .studio-dashboard) { padding-block-end: 0; }
+
+  .studio-shell :is(.studio-orchestrator-overlay, .producer-canvas, .studio-asset-preview-panel) {
+    height: var(--studio-visible-height) !important;
+    max-height: var(--studio-visible-height);
+  }
+
+  .studio-shell :is(.orchestrator-scroll-container, .producer-body, .studio-asset-preview-body) {
+    min-block-size: 0;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 12px var(--studio-bottom-gutter);
+  }
+
+  .studio-shell .studio-asset-preview-panel { transition: none !important; }
+  .studio-shell .studio-asset-preview-body {
+    justify-content: flex-start !important;
+    padding: 12px !important;
+  }
+  .studio-shell .studio-asset-preview-body > * { flex-shrink: 0; }
+  .studio-shell .studio-asset-preview-body :is(img, video) { max-height: min(55svh, 420px) !important; }
+  .studio-shell .studio-maximized-output {
+    bottom: auto !important;
+    height: var(--studio-visible-height);
+    box-sizing: border-box;
+    overflow: hidden !important;
+    padding: max(4px, env(safe-area-inset-top, 0px)) 4px max(4px, env(safe-area-inset-bottom, 0px)) !important;
+  }
+  .studio-shell .studio-maximized-output > div { height: 100%; max-height: none !important; overflow: hidden !important; }
+  .studio-shell .studio-maximized-output > div > :is(:first-child, :last-child) { flex-shrink: 0; }
+  .studio-shell .studio-maximized-output-body { overscroll-behavior-y: contain; }
+
+  .studio-shell .orchestrator-scroll-container { padding-block-end: var(--studio-bottom-gutter) !important; }
+  .studio-shell .producer-body { padding-block-end: max(var(--studio-bottom-gutter), env(safe-area-inset-bottom, 0px)); }
+  .studio-shell .project-studio-details {
+    height: var(--studio-visible-height);
+    padding-block-end: max(var(--studio-bottom-gutter), env(safe-area-inset-bottom, 0px));
+    overscroll-behavior-y: contain;
+  }
+}

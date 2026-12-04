@@ -200,3 +200,65 @@ test('storyboard queues an edit, replaces only the chosen scene, and exports cap
   expect((await download).suggestedFilename()).toBe('vertical-promo.mp4');
   expect(requests[2]).toMatchObject({ endpoint: 'promo', body: { start: '2', duration: '5', captions: 'Edited caption' } });
 });
+
+test('mobile workspace keeps newly added portrait media above navigation', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Mobile workspace layout');
+  await page.addInitScript(() => {
+    localStorage.setItem('studio_guest_mode', 'true');
+    localStorage.setItem('cookie_consent', 'true');
+  });
+  await page.goto('/#/studio/mystudio');
+  await expect(page.getByRole('button', { name: 'Create a song', exact: true })).toBeVisible();
+  const workspace = page.locator('.studio-workspace');
+  const initialBox = await workspace.boundingBox();
+  await workspace.evaluate(element => {
+    const media = document.createElement('img');
+    media.alt = 'Generated portrait fixture';
+    media.width = 240;
+    media.height = 420;
+    media.src = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="420"><rect width="240" height="420" fill="navy"/><rect y="385" width="240" height="35" fill="orange"/></svg>');
+    media.style.cssText = 'display:block;max-width:100%;object-fit:contain';
+    const action = document.createElement('button');
+    action.textContent = 'Last generated asset action';
+    action.style.minHeight = '44px';
+    const input = document.createElement('input');
+    input.setAttribute('aria-label', 'Generated asset caption');
+    element.append(media, action, input);
+  });
+  const action = page.getByRole('button', { name: 'Last generated asset action', exact: true });
+  await action.evaluate(element => element.scrollIntoView({ block: 'end', behavior: 'instant' }));
+  const layout = await action.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    const nav = document.querySelector('.bottom-nav')!.getBoundingClientRect();
+    const workspace = document.querySelector('.studio-workspace')!;
+    const main = document.querySelector('.studio-main')!;
+    return {
+      workspaceHeight: workspace.getBoundingClientRect().height,
+      workspaceEnd: workspace.getBoundingClientRect().bottom,
+      navStart: nav.top,
+      mainScroll: main.scrollTop,
+      workspaceScroll: workspace.scrollTop,
+      hit: element.contains(document.elementFromPoint(box.left + 8, box.top + 8)),
+    };
+  });
+  expect(layout.workspaceHeight).toBeCloseTo(initialBox!.height, 0);
+  expect(layout.workspaceEnd).toBeLessThanOrEqual(layout.navStart + 1);
+  expect(layout.mainScroll).toBe(0);
+  expect(layout.workspaceScroll).toBeGreaterThan(0);
+  expect(layout.hit).toBe(true);
+
+  const shell = page.locator('.studio-shell');
+  const mockKeyboard = () => page.evaluate(() => {
+    Object.defineProperty(window.visualViewport!, 'height', { configurable: true, value: 400 });
+    window.visualViewport!.dispatchEvent(new Event('resize'));
+  });
+  await mockKeyboard();
+  await expect.poll(() => shell.evaluate(el => (el as HTMLElement).style.getPropertyValue('--studio-editing-height'))).toBe('');
+  const caption = page.getByRole('textbox', { name: 'Generated asset caption' });
+  await caption.focus();
+  await mockKeyboard();
+  await expect.poll(() => shell.evaluate(el => Math.round(el.getBoundingClientRect().height))).toBe(400);
+  await expect.poll(() => caption.evaluate(el => Math.round(el.getBoundingClientRect().bottom))).toBeLessThan(400);
+  await caption.blur();
+  await expect.poll(() => shell.evaluate(el => (el as HTMLElement).style.getPropertyValue('--studio-editing-height'))).toBe('');
+});

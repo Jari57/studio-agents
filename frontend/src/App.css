@@ -7451,10 +7451,6 @@ select optgroup {
 
 /* --- Mobile Bottom Navigation --- */
 .bottom-nav {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
   height: 70px;
   height: calc(70px + env(safe-area-inset-bottom));
   background: var(--studio-surface);
@@ -7477,9 +7473,6 @@ select optgroup {
     display: none;
   }
   
-  .studio-main {
-    padding-bottom: calc(80px + env(safe-area-inset-bottom));
-  }
 }
 
 .bottom-nav-item {
@@ -9802,7 +9795,6 @@ button:not(.icon-btn):not(.nav-btn):not(.close-btn):not(.preview-btn):not(.btn-i
 @media (max-width: 768px) {
   .project-canvas-view {
     min-height: auto;
-    padding-bottom: 100px;
   }
   
   .project-canvas-view audio {
@@ -11508,25 +11500,6 @@ html, body, #root {
   min-height: min-content;
 }
 
-/* Mobile scroll fix — ensure content clears the fixed bottom nav */
-@media (max-width: 768px) {
-  .news-hub-v2,
-  .activity-wall-view,
-  .resources-view,
-  .support-view,
-  .profile-view,
-  .marketing-view,
-  .project-canvas-view,
-  .project-hub-v3,
-  .studio-dashboard {
-    padding-bottom: 100px;
-  }
-  
-  .studio-main {
-    padding-bottom: calc(80px + env(safe-area-inset-bottom)) !important;
-  }
-}
-
 /* Custom scrollbar for Orchestrator to make it less "weird" and more integrated */
 .orchestrator-scroll-container::-webkit-scrollbar {
   width: 6px;
@@ -11662,13 +11635,6 @@ html, body, #root {
     padding-bottom: 80px !important;
     overflow-x: hidden !important;
     overflow-y: visible !important;
-  }
-
-  /* Ensure studio-content scrolls properly */
-  .studio-content {
-    overflow-y: auto !important;
-    overflow-x: hidden !important;
-    padding-bottom: 80px !important;
   }
 
   .agent-detail-layout {
@@ -12419,7 +12385,7 @@ button, .nav-link, .agent-card-premium {
   }
 
   .studio-shell .studio-workspace {
-    padding: 14px 12px calc(98px + env(safe-area-inset-bottom));
+    padding: 14px 12px 20px;
   }
 
   .studio-inline-state {

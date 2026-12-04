@@ -1,7 +1,7 @@
 import { Download, FolderPlus } from 'lucide-react';
 import { deliveryReadiness } from '../utils/deliveryReadiness.mjs';
 
-export default function StudioOutputActions({ outputs = {}, mediaUrls = {}, selectedAgents = {}, includeVocals = false, audioReview, isMobile, onExport, onStems, onSave }) {
+export default function StudioOutputActions({ outputs = {}, mediaUrls = {}, selectedAgents = {}, includeVocals = false, audioReview, isMobile, onViewResults, onExport, onStems, onSave }) {
   const { selected, completed: ready } = deliveryReadiness(outputs, mediaUrls, selectedAgents, includeVocals, audioReview);
   const hasContent = Object.values(outputs).some(Boolean) || Object.values(mediaUrls).some(Boolean);
   const hasAudio = Boolean(mediaUrls.audio || mediaUrls.vocals || mediaUrls.lyricsVocal || mediaUrls.mixedAudio);
@@ -21,11 +21,15 @@ export default function StudioOutputActions({ outputs = {}, mediaUrls = {}, sele
       background: 'var(--studio-surface, #fbf8f1)', borderTop: '1px solid var(--studio-border, #d8d5c9)',
       display: 'flex', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 8 : 16,
       justifyContent: 'space-between', alignItems: isMobile ? 'stretch' : 'center',
-      position: 'sticky', bottom: 0, backdropFilter: 'blur(10px)'
+      flexShrink: 0, backdropFilter: 'blur(10px)'
     }}>
-      <p style={{ margin: 0, minWidth: 0, fontSize: '0.8rem', color: 'var(--studio-muted, #646c64)' }}>
-        {ready}/{selected.length} selected outputs ready · {new Set(Object.values(mediaUrls).filter(Boolean)).size} media files · Listen before release
-      </p>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', minWidth: 0 }}>
+        <p style={{ margin: 0, minWidth: 0, fontSize: '0.8rem', color: 'var(--studio-muted, #646c64)' }}>
+          {ready}/{selected.length} selected outputs ready · {new Set(Object.values(mediaUrls).filter(Boolean)).size} media files · Listen before release
+        </p>
+        {onViewResults && <button type="button" disabled={!hasContent} onClick={onViewResults}
+          style={{ ...buttonStyle, display: 'block', flexShrink: 0, minHeight: 44, padding: '6px 10px' }}>View results</button>}
+      </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: isMobile ? 8 : 12, minWidth: 0 }}>
         <button aria-label="Export All (.zip)" onClick={onExport} disabled={!hasContent} title={hasContent ? 'Download generated outputs' : 'Create or load an output first'} style={buttonStyle}>
           <Download size={16} aria-hidden="true" /><span>Export All (.zip)</span>

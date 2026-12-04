@@ -1,5 +1,6 @@
 ﻿/* eslint-disable no-use-before-define */
 /* eslint-disable react-hooks/exhaustive-deps */
+import { useStudioKeyboardViewport } from '../hooks/useStudioKeyboardViewport';
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import { LYRIC_FORMAT_ERROR, lyricWritingInstruction, readGeneratedLyrics } from '../utils/songwriting.mjs';
 import { 
@@ -757,6 +758,8 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
   const textareaRef = useRef(null);
   const previewAudioRef = useRef(null);
   const canvasAudioRef = useRef(null);
+  const [studioShell, setStudioShell] = useState(null);
+  useStudioKeyboardViewport(studioShell);
   const sessionAudioRef = useRef(null);
   const sessionVocalRef = useRef(null);
   const sessionVideoRef = useRef(null);
@@ -11180,7 +11183,7 @@ ABSOLUTE RULES (violating any = failure):
   };
 
   const handleScroll = (e) => {
-    const { scrollTop, scrollHeight, clientHeight } = e.target;
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
     const isNearBottom = scrollHeight - scrollTop <= clientHeight + 150;
     
     if (isNearBottom) {
@@ -11494,7 +11497,7 @@ ABSOLUTE RULES (violating any = failure):
   }
 
   return (
-    <div className={`studio-container studio-shell ${theme}-theme`}>
+    <div className={`studio-container studio-shell ${theme}-theme`} ref={setStudioShell}>
       <aside className="studio-nav studio-sidebar">
         <div className="studio-nav-logo" onClick={() => onBack?.()}>
           <div className="logo-box studio-logo">
@@ -11611,7 +11614,7 @@ ABSOLUTE RULES (violating any = failure):
         </div>
       </aside>
 
-      <main className="studio-main" onScroll={handleScroll}>
+      <main className="studio-main" onScroll={isMobile ? undefined : handleScroll}>
         <header className="studio-header studio-command-bar">
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
             <h2 className="studio-title">
@@ -11813,7 +11816,7 @@ ABSOLUTE RULES (violating any = failure):
             <button type="button" className="btn-icon-circle glass" aria-label="Dismiss connection message" onClick={() => setMaintenanceDismissed(true)}><X size={16} /></button>
           </div>
         )}
-        <div className="studio-content studio-workspace">
+        <div className="studio-content studio-workspace" onScroll={isMobile ? handleScroll : undefined}>
           <SectionErrorBoundary name="Main Content">
             {renderContent()}
           </SectionErrorBoundary>
@@ -14767,86 +14770,87 @@ ABSOLUTE RULES (violating any = failure):
           </div>
         )}
 
-        {/* Mobile Bottom Navigation */}
-        <nav className="bottom-nav" aria-label="Main navigation">
-          <div 
-            data-tour="nav-team"
-            className={`bottom-nav-item ${activeTab === 'agents' ? 'active' : ''}`} 
-            onClick={() => { setActiveTab('agents'); setSelectedAgent(null); }}
-            role="button"
-            tabIndex={0}
-            aria-label="Team agents"
-            aria-current={activeTab === 'agents' ? 'page' : undefined}
-          >
-            <LayoutGrid size={22} />
-            <span>Team</span>
-          </div>
-          
-          <div 
-            data-tour="nav-projects"
-            className={`bottom-nav-item ${activeTab === 'hub' ? 'active' : ''}`} 
-            onClick={() => { setActiveTab('hub'); setSelectedAgent(null); }}
-            role="button"
-            tabIndex={0}
-            aria-label="Projects"
-            aria-current={activeTab === 'hub' ? 'page' : undefined}
-          >
-            <Folder size={22} />
-            <span>Projects</span>
-          </div>
-          
-          {/* Global Create Button */}
-          <div 
-            data-tour="nav-create"
-            className="bottom-nav-item create-btn" 
-            onClick={() => setShowProjectTypeChoice(true)}
-            role="button"
-            tabIndex={0}
-            aria-label="Create new project"
-          >
-            <div style={{
-              background: 'var(--color-purple)',
-              width: '52px',
-              height: '52px',
-              borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              boxShadow: 'var(--studio-shadow)',
-              marginTop: '-20px',
-              border: '3px solid var(--color-bg-primary)'
-            }}>
-              <Plus size={26} color="var(--studio-on-accent)" />
-            </div>
-          </div>
-
-          <div 
-            data-tour="nav-studio"
-            className={`bottom-nav-item ${activeTab === 'mystudio' ? 'active' : ''}`} 
-            onClick={() => { setActiveTab('mystudio'); setDashboardTab('overview'); setSelectedAgent(null); }}
-            role="button"
-            tabIndex={0}
-            aria-label="My studio"
-            aria-current={activeTab === 'mystudio' ? 'page' : undefined}
-          >
-            <Layers size={22} />
-            <span>Studio</span>
-          </div>
-          
-          <div 
-            data-tour="nav-more"
-            className={`bottom-nav-item ${activeTab === 'more' ? 'active' : ''}`} 
-            onClick={() => { setActiveTab('more'); setSelectedAgent(null); }}
-            role="button"
-            tabIndex={0}
-            aria-label="More options"
-            aria-current={activeTab === 'more' ? 'page' : undefined}
-          >
-            <Menu size={22} />
-            <span>More</span>
-          </div>
-        </nav>
       </main>
+
+      {/* Mobile Bottom Navigation */}
+      <nav className="bottom-nav" aria-label="Main navigation">
+        <div
+          data-tour="nav-team"
+          className={`bottom-nav-item ${activeTab === 'agents' ? 'active' : ''}`}
+          onClick={() => { setActiveTab('agents'); setSelectedAgent(null); }}
+          role="button"
+          tabIndex={0}
+          aria-label="Team agents"
+          aria-current={activeTab === 'agents' ? 'page' : undefined}
+        >
+          <LayoutGrid size={22} />
+          <span>Team</span>
+        </div>
+
+        <div
+          data-tour="nav-projects"
+          className={`bottom-nav-item ${activeTab === 'hub' ? 'active' : ''}`}
+          onClick={() => { setActiveTab('hub'); setSelectedAgent(null); }}
+          role="button"
+          tabIndex={0}
+          aria-label="Projects"
+          aria-current={activeTab === 'hub' ? 'page' : undefined}
+        >
+          <Folder size={22} />
+          <span>Projects</span>
+        </div>
+
+        {/* Global Create Button */}
+        <div
+          data-tour="nav-create"
+          className="bottom-nav-item create-btn"
+          onClick={() => setShowProjectTypeChoice(true)}
+          role="button"
+          tabIndex={0}
+          aria-label="Create new project"
+        >
+          <div style={{
+            background: 'var(--color-purple)',
+            width: '52px',
+            height: '52px',
+            borderRadius: '50%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            boxShadow: 'var(--studio-shadow)',
+            marginTop: '-20px',
+            border: '3px solid var(--color-bg-primary)'
+          }}>
+            <Plus size={26} color="var(--studio-on-accent)" />
+          </div>
+        </div>
+
+        <div
+          data-tour="nav-studio"
+          className={`bottom-nav-item ${activeTab === 'mystudio' ? 'active' : ''}`}
+          onClick={() => { setActiveTab('mystudio'); setDashboardTab('overview'); setSelectedAgent(null); }}
+          role="button"
+          tabIndex={0}
+          aria-label="My studio"
+          aria-current={activeTab === 'mystudio' ? 'page' : undefined}
+        >
+          <Layers size={22} />
+          <span>Studio</span>
+        </div>
+
+        <div
+          data-tour="nav-more"
+          className={`bottom-nav-item ${activeTab === 'more' ? 'active' : ''}`}
+          onClick={() => { setActiveTab('more'); setSelectedAgent(null); }}
+          role="button"
+          tabIndex={0}
+          aria-label="More options"
+          aria-current={activeTab === 'more' ? 'page' : undefined}
+        >
+          <Menu size={22} />
+          <span>More</span>
+        </div>
+      </nav>
 
       {/* Credits Info Modal */}
       {showCreditsModal && (
@@ -16096,7 +16100,7 @@ ABSOLUTE RULES (violating any = failure):
           )}
 
           <div 
-            className="modal-content" 
+            className="modal-content studio-asset-preview-panel"
             onClick={e => e.stopPropagation()} 
             style={{ 
               maxWidth: previewMaximized ? '100vw' : (isMobile ? '100vw' : (safePreview.type === 'image' ? '90vw' : '85vw')),
@@ -16248,7 +16252,7 @@ ABSOLUTE RULES (violating any = failure):
             </div>
 
             {/* Content */}
-            <div className="modal-body" style={{ 
+            <div className="modal-body studio-asset-preview-body" style={{
               padding: previewMaximized ? '2rem' : '1.5rem', 
               flex: 1, 
               overflow: 'auto', 
@@ -16455,14 +16459,14 @@ ABSOLUTE RULES (violating any = failure):
                 <div style={{ 
                   width: '100%', 
                   maxWidth: previewMaximized ? '1200px' : '900px', 
-                  maxHeight: '100%',
-                  overflow: 'auto',
+                  maxHeight: isMobile ? 'none' : '100%',
+                  overflow: isMobile ? 'visible' : 'auto',
                   padding: isMobile ? '1.5rem' : '3rem',
                   background: "var(--studio-surface-alt)",
                   borderRadius: '16px',
                   border: isMobile ? 'none' : "1px solid rgba(var(--studio-ink-rgb), 0.1)",
                   boxShadow: isMobile ? 'none' : '0 10px 40px rgba(0,0,0,0.5)',
-                  flex: 1
+                  flex: isMobile ? '0 0 auto' : 1
                 }}>
                   <div style={{ 
                     fontSize: previewMaximized ? '1.4rem' : '1.15rem', 
@@ -16585,7 +16589,8 @@ ABSOLUTE RULES (violating any = failure):
             {/* Action Buttons Footer */}
             <div style={{
               borderTop: "1px solid rgba(var(--studio-ink-rgb), 0.1)",
-              padding: '12px 16px',
+              padding: isMobile ? '12px 16px max(12px, env(safe-area-inset-bottom, 0px))' : '12px 16px',
+              flexShrink: 0,
               display: 'flex',
               gap: '10px',
               justifyContent: 'center',

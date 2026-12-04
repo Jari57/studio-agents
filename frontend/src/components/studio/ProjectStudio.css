@@ -157,3 +157,15 @@
 .project-video-board input[type="range"] { padding: .45rem 0; accent-color: var(--studio-sage, #566954); }
 .project-video-result video { display: block; width: 100%; max-height: 22rem; border-radius: .5rem; }
 .project-video-storyboard [role="alert"] { color: var(--studio-danger, #a6433a); }
+
+@media (max-width: 768px) {
+  .studio-project-row-body > img,
+  .studio-project-row-body > video,
+  .project-video-result > video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    max-height: min(55svh, 380px);
+    object-fit: contain;
+  }
+}

@@ -830,8 +830,9 @@ function GeneratorCard({
                         alt="Generated"
                         style={{ 
                           width: '100%', 
-                          maxHeight: isMaximized ? '72vh' : '120px', 
-                          objectFit: isMaximized ? 'contain' : 'cover',
+                          height: isMobile && !isMaximized ? '160px' : undefined,
+                          maxHeight: isMaximized ? (isMobile ? '60svh' : '72vh') : (isMobile ? '160px' : '120px'),
+                          objectFit: isMaximized || isMobile ? 'contain' : 'cover',
                           borderRadius: '8px'
                         }}
                         onError={(e) => {
@@ -914,8 +915,9 @@ function GeneratorCard({
                       playsInline
                       style={{ 
                         width: '100%', 
-                        maxHeight: isMaximized ? '72vh' : (isMobile ? '100px' : '120px'), 
-                        objectFit: isMaximized ? 'contain' : 'cover',
+                        aspectRatio: isMobile && !isMaximized ? '16 / 9' : undefined,
+                        maxHeight: isMaximized ? (isMobile ? '60svh' : '72vh') : (isMobile ? '192px' : '120px'),
+                        objectFit: isMaximized || isMobile ? 'contain' : 'cover',
                         borderRadius: '8px'
                       }}
                       controls
@@ -4222,15 +4224,6 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       // Reset media generation guards so retries aren't blocked
       setGeneratingMedia({ audio: false, image: false, video: false, vocals: false });
       
-      // ── AUTOMATION: SCROLL TO RESULTS ──
-      // Focus the user's attention on the generated outputs for a smoother feedback loop
-      if (typeof window !== 'undefined') {
-        const resultsEl = document.getElementById(textProviderBlocked ? 'production-pipeline-progress' : 'orchestrator-results-grid');
-        if (resultsEl) {
-          resultsEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-      }
-
       // Keep pipeline steps visible longer so user can see results/retry errors
       // Only auto-clear if ALL steps succeeded (no errors to retry)
       const hasErrors = pipelineStepsRef.current.some(s => s.status === 'error');
@@ -6925,8 +6918,15 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       startQuickCreate();
       return;
     }
-    document.getElementById('orchestrator-results-grid')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    viewResults();
   };
+
+  function viewResults() {
+    const results = document.getElementById('orchestrator-results-grid');
+    if (!results) return;
+    results.focus({ preventScroll: true });
+    results.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  }
 
   const currentSongSession = songSessionState({ videoSoundtrackUrl: videoSoundtrackRef.current, voiceSource, voiceStyle, genre, rapStyle, voiceSampleUrl,
     personalReferenceId, personalLyricsExcerpt, referenceSongUrl, references: songReferences, mixPreset, mixVocalVolume, mixBeatVolume,
@@ -6965,7 +6965,8 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
     >
       {/* Header */}
       <div style={{ 
-        padding: isMobile ? '12px 16px' : '16px 24px', 
+        padding: isMobile ? 'max(12px, env(safe-area-inset-top, 0px)) 16px 12px' : '16px 24px',
+        flexShrink: 0,
         display: 'flex', 
         justifyContent: 'space-between', 
         alignItems: 'center',
@@ -9420,7 +9421,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
         </div>
 
         {/* ── Stacked Accordion Generator Cards ── */}
-        <div id="orchestrator-results-grid" style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '8px' : '10px', touchAction: 'pan-y' }}>
+        <div id="orchestrator-results-grid" tabIndex={-1} aria-label="Generation results" style={{ display: 'flex', flexDirection: 'column', gap: isMobile ? '8px' : '10px', touchAction: 'pan-y' }}>
           {GENERATOR_SLOTS.map(slot => {
             const isOpen = expandedSections[slot.key];
             const hasOutput = !!outputs[slot.key];
@@ -9671,7 +9672,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
 
       {/* Maximized Card Modal */}
       {maximizedSlot && GENERATOR_SLOTS.find(s => s.key === maximizedSlot) && (
-        <div 
+        <div className="studio-maximized-output"
           style={{
             position: 'fixed',
             inset: 0,
@@ -9742,7 +9743,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
             </div>
 
             {/* Maximized Card Content */}
-            <div style={{
+            <div className="studio-maximized-output-body" style={{
               padding: isMobile ? '8px' : '24px',
               flex: 1,
               overflowY: 'auto',
@@ -9862,7 +9863,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
       )}
 
       {/* Footer Actions */}
-      {Object.values(outputs).some(Boolean) && (
+      {(isGenerating || Object.values(outputs).some(Boolean) || Object.values(mediaUrls).some(Boolean)) && (
         <StudioOutputActions
           audioReview={audioReview}
           includeVocals={!quickMode || quickOutcome !== 'song-draft'}
@@ -9870,6 +9871,7 @@ ${contextLyrics && typeof contextLyrics === 'string' && contextLyrics.includes('
           mediaUrls={mediaUrls}
           selectedAgents={selectedAgents}
           isMobile={isMobile}
+          onViewResults={viewResults}
           onExport={handleExportAll}
           onStems={handleDownloadStemsPack}
           onSave={() => { setMaximizedSlot(null); setShowPreviewModal(false); setShowCreateProject(true); }}
