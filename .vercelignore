@@ -41,6 +41,7 @@ frontend/tests/*
 # These dependency-free release contracts run in the production build.
 # Keep browser-only specs/artifacts excluded, not the actual regression gate.
 !frontend/tests/*.test.mjs
+!frontend/tests/studioPalette.mjs
 frontend/test-results/
 frontend/playwright-report/
 *.spec.js
