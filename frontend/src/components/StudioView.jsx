@@ -90,6 +90,7 @@ const ProjectHub = React.lazy(() => import('./ProjectHubV3')); // CapCut/Caption
 const NewsHub = React.lazy(() => import('./NewsHub'));
 const GuidedTour = React.lazy(() => import('./GuidedTour'));
 const MediaLibrary = React.lazy(() => import('./MediaLibrary'));
+const OwnerControlCenter = React.lazy(() => import('./studio/OwnerControlCenter'));
 import AchievementBadges, { useBadgeTracker } from './AchievementBadges';
 
 // -------------------------------------------------------------------------------
@@ -445,7 +446,7 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
   });
 
   // --- NAVIGATION & UI ---
-  const VALID_TABS = ['agents', 'mystudio', 'activity', 'news', 'resources', 'marketing', 'hub', 'whitepapers', 'legal', 'support', 'profile', 'more', 'project_canvas', 'media_library'];
+  const VALID_TABS = ['agents', 'mystudio', 'activity', 'news', 'resources', 'marketing', 'hub', 'whitepapers', 'legal', 'support', 'profile', 'more', 'project_canvas', 'media_library', 'owner'];
   const [activeTab, _setActiveTab] = useState(() => {
     const hash = window.location.hash;
     if (hash.startsWith('#/studio/')) {
@@ -2286,7 +2287,7 @@ function StudioView({ onBack, startOrchestrator, startTour, initialPlan, initial
     devLog('[StudioView] Deep link check - initialTab:', initialTab);
     
     // 1. Handle standard top-level tabs
-    const standardTabs = ['agents', 'mystudio', 'activity', 'news', 'resources', 'marketing', 'hub', 'support', 'profile', 'more'];
+    const standardTabs = ['agents', 'mystudio', 'activity', 'news', 'resources', 'marketing', 'hub', 'support', 'profile', 'more', 'owner'];
     if (standardTabs.includes(initialTab)) {
       setActiveTab(initialTab);
       return;
@@ -10577,6 +10578,18 @@ ABSOLUTE RULES (violating any = failure):
             />
           </Suspense>
         );
+      case 'owner':
+        return (
+          <Suspense fallback={<p role="status">Loading Owner Center…</p>}>
+            <OwnerControlCenter
+              key={user?.uid || 'guest'}
+              user={user}
+              onBack={() => { setDashboardTab('overview'); setActiveTab('mystudio'); }}
+              onSignIn={() => setShowLoginModal(true)}
+              onAnalytics={isAdmin ? () => { setDashboardTab('admin'); setActiveTab('mystudio'); } : undefined}
+            />
+          </Suspense>
+        );
       case 'profile':
         return (
           <div className="studio-profile-view animate-fadeInUp" style={{ padding: '24px', maxWidth: '800px', margin: '0 auto' }}>
@@ -10991,7 +11004,7 @@ ABSOLUTE RULES (violating any = failure):
               gap: isMobile ? '8px' : '16px',
               marginBottom: '24px'
             }}>
-              {MORE_MENU_ITEMS.map(item => {
+              {(isAdmin && user ? [...MORE_MENU_ITEMS, { id: 'owner', icon: Shield, label: 'Owner Center', desc: 'Studio operations', color: 'var(--studio-accent)' }] : MORE_MENU_ITEMS).map(item => {
                 const Icon = item.icon;
                 return (
                   <div
@@ -11578,6 +11591,19 @@ ABSOLUTE RULES (violating any = failure):
             <CircleHelp size={20} />
             <span>Support</span>
           </button>
+          {isAdmin && user && (
+            <button
+              type="button"
+              className={`nav-link ${activeTab === 'owner' ? 'active' : ''}`}
+              aria-current={activeTab === 'owner' ? 'page' : undefined}
+              aria-label="Owner Center"
+              title="Owner Center"
+              onClick={() => setActiveTab('owner')}
+            >
+              <Shield size={20} />
+              <span>Owner Center</span>
+            </button>
+          )}
         </nav>
 
         <div className="studio-nav-footer">

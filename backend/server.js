@@ -273,6 +273,7 @@ function getFirebaseApp() {
 // No implicit administrators. Configure the verified creator identity in the
 // server environment before deployment; demo/support addresses grant nothing.
 const { configuredAdminEmails, isVerifiedAdmin } = require('./services/adminIdentity');
+const { createOwnerOverviewHandler } = require('./services/ownerOverview');
 const ADMIN_EMAILS = configuredAdminEmails(process.env.ADMIN_EMAILS);
 
 // Demo accounts with pre-loaded credits for testing
@@ -2491,6 +2492,13 @@ app.post('/api/admin/demo/setup', verifyFirebaseToken, requireAdmin, async (req,
     res.status(500).json({ error: 'Failed to setup demo accounts' });
   }
 });
+
+app.get('/api/admin/owner-overview', createOwnerOverviewHandler({
+  getDb: getFirestoreDb,
+  verifyIdToken: (token, checkRevoked) => admin.auth().verifyIdToken(token, checkRevoked),
+  adminEmails: ADMIN_EMAILS,
+  logger,
+}));
 
 // GET /api/admin/stats - Comprehensive platform statistics (admin only)
 app.get('/api/admin/stats', verifyFirebaseToken, requireAdmin, async (req, res) => {
